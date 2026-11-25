@@ -4,6 +4,7 @@ import { pool, query, withTransaction } from '../db.js';
 import { ApiError, asyncHandler } from '../lib/errors.js';
 import { parse } from '../lib/validate.js';
 import { USER_PUBLIC_COLUMNS, KYC_COLUMNS, mapProject, mapKyc, mapUser } from '../lib/mappers.js';
+import { ownerProjectTab } from '../lib/project-status.js';
 import { requireAuth } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rate-limit.js';
 import { canonicalVietnamesePhone } from '../lib/phone.js';
@@ -11,6 +12,7 @@ import { notify } from '../services/notifications.js';
 import { refreshRecommendations } from '../services/ai.js';
 import { resendKycEmail, submitKyc } from '../services/kyc.js';
 import { applyTrustEvent, getTrustDetail } from '../services/trust.js';
+import { paymentLink, paymentQrUrl } from '../services/payment-links.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -180,7 +182,9 @@ router.get(
     const owned = await query(
       `select p.*, c.name as category_name,
               (select count(*) from rewards r where r.project_id = p.id)::int as reward_count,
-              (select count(*) from pledges pl where pl.project_id = p.id and pl.status = 'paid')::int as backer_count
+              (select count(*) from pledges pl
+                where pl.project_id = p.id
+                  and pl.status in ('committed', 'payment_due', 'paid'))::int as backer_count
          from projects p
          join categories c on c.id = p.category_id
         where p.owner_id = $1
@@ -213,8 +217,14 @@ router.get(
     );
 
     res.json({
-      owned: owned.rows.map(mapProject),
-      collaborating: collaborating.rows.map(mapProject),
+      owned: owned.rows.map((row) => ({
+        ...mapProject(row),
+        tab: ownerProjectTab(row.status),
+      })),
+      collaborating: collaborating.rows.map((row) => ({
+        ...mapProject(row),
+        tab: ownerProjectTab(row.status),
+      })),
       invitations: invitations.rows,
     });
   }),
@@ -224,6 +234,15 @@ router.get(
 router.post(
   '/invitations/:projectId/accept',
   asyncHandler(async (req, res) => {
+    const trust = await query('select trust_score from users where id = $1', [req.user.id]);
+    if (Number(trust.rows[0]?.trust_score || 0) < 90) {
+      throw new ApiError(403, 'Người này chưa đủ điểm tín nhiệm để làm cộng tác viên.', {
+        code: 'TRUST_REQUIRED',
+        required: 90,
+        current: Number(trust.rows[0]?.trust_score || 0),
+      });
+    }
+
     const project = await query(
       `select p.title, p.owner_id, p.status
          from project_collaborators pc
@@ -277,7 +296,9 @@ router.get(
   asyncHandler(async (req, res) => {
     const { rows } = await query(
       `select pl.id, pl.amount, pl.is_anonymous, pl.status, pl.created_at,
+              pl.commitment_accepted_at, pl.payment_due_at, pl.reminded_at, pl.paid_at, pl.defaulted_at,
               p.id as project_id, p.title as project_title, p.cover_emoji, p.cover_image_url,
+              p.status as project_status, p.project_code, p.payment_deadline,
               r.title as reward_title,
               t.id as transaction_id, t.status as transaction_status, t.method
          from pledges pl
@@ -291,7 +312,16 @@ router.get(
         order by pl.created_at desc`,
       [req.user.id],
     );
-    res.json({ items: rows.map((r) => ({ ...r, amount: Number(r.amount) })) });
+    res.json({
+      items: rows.map((row) => {
+        const item = { ...row, amount: Number(row.amount) };
+        if (row.status === 'payment_due' && row.project_status === 'payment_collection') {
+          item.payment_url = paymentLink(row.id);
+          item.qr_url = paymentQrUrl(row.id);
+        }
+        return item;
+      }),
+    });
   }),
 );
 

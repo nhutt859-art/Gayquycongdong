@@ -83,11 +83,11 @@ export default function App() {
               }
             />
 
-            {/* Tạo dự án: cần KYC; backer sẽ được nâng thành owner sau dự án đầu tiên */}
+            {/* Tạo dự án: cần 100 điểm tín nhiệm; backer sẽ được nâng thành owner sau dự án đầu tiên */}
             <Route
               path="/tao-du-an"
               element={
-                <RequireRole allow={['backer', 'owner']} needKyc>
+                <RequireRole allow={['backer', 'owner']}>
                   <CreateProject />
                 </RequireRole>
               }

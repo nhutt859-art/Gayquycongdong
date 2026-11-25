@@ -11,17 +11,20 @@ BEGIN;
 -- ============================================================
 -- USERS
 -- ============================================================
-INSERT INTO users (id, full_name, email, password_hash, phone, role, kyc_status, trust_score, status, created_at) VALUES
-('00000000-0000-4000-8000-000000000001', 'Quản trị viên', 'admin@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000001', 'admin', 'verified', 99, 'active', now() - interval '300 days'),
-('00000000-0000-4000-8000-000000000002', 'Minh Anh', 'backer@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000002', 'backer', 'none', 86, 'active', now() - interval '180 days'),
-('00000000-0000-4000-8000-000000000003', 'Ngọc Lan', 'lan@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000003', 'backer', 'verified', 90, 'active', now() - interval '170 days'),
-('00000000-0000-4000-8000-000000000004', 'Quốc Hùng', 'hung@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000004', 'backer', 'none', 78, 'active', now() - interval '120 days'),
-('00000000-0000-4000-8000-000000000005', 'Thu Thảo', 'thao@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000005', 'backer', 'verified', 83, 'active', now() - interval '100 days'),
-('00000000-0000-4000-8000-000000000006', 'Nhóm Sông Sạch', 'owner@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000006', 'owner', 'verified', 92, 'active', now() - interval '250 days'),
-('00000000-0000-4000-8000-000000000007', 'Quỹ Học Bổng Vùng Cao', 'quy@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000007', 'owner', 'verified', 95, 'active', now() - interval '240 days'),
-('00000000-0000-4000-8000-000000000008', 'Mái Ấm Y Tế', 'yte@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000008', 'owner', 'verified', 89, 'active', now() - interval '220 days'),
-('00000000-0000-4000-8000-000000000009', 'Tài khoản nghi vấn', 'xau@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000009', 'owner', 'none', 21, 'locked', now() - interval '20 days'),
-('00000000-0000-4000-8000-000000000010', 'Lan Phương', 'collab@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000010', 'backer', 'verified', 88, 'active', now() - interval '160 days');
+-- Điểm tín nhiệm nền 0: email +60, hồ sơ (avatar + điện thoại) +15, KYC +25.
+-- Tài khoản verified có đủ 100 điểm để tạo dự án; backer chưa KYC có 75 điểm.
+INSERT INTO users (id, full_name, email, password_hash, phone, avatar_url, role, kyc_status, trust_score, status, created_at) VALUES
+('00000000-0000-4000-8000-000000000001', 'Quản trị viên', 'admin@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000001', 'https://api.dicebear.com/9.x/notionists/svg?seed=admin', 'admin', 'verified', 100, 'active', now() - interval '300 days'),
+('00000000-0000-4000-8000-000000000002', 'Minh Anh', 'backer@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000002', 'https://api.dicebear.com/9.x/notionists/svg?seed=minhanh', 'backer', 'none', 75, 'active', now() - interval '180 days'),
+('00000000-0000-4000-8000-000000000003', 'Ngọc Lan', 'lan@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000003', 'https://api.dicebear.com/9.x/notionists/svg?seed=ngoclan', 'backer', 'verified', 100, 'active', now() - interval '170 days'),
+('00000000-0000-4000-8000-000000000004', 'Quốc Hùng', 'hung@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000004', 'https://api.dicebear.com/9.x/notionists/svg?seed=quochung', 'backer', 'none', 75, 'active', now() - interval '120 days'),
+('00000000-0000-4000-8000-000000000005', 'Thu Thảo', 'thao@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000005', 'https://api.dicebear.com/9.x/notionists/svg?seed=thuthao', 'backer', 'verified', 100, 'active', now() - interval '100 days'),
+('00000000-0000-4000-8000-000000000006', 'Nhóm Sông Sạch', 'owner@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000006', 'https://api.dicebear.com/9.x/notionists/svg?seed=songsach', 'owner', 'verified', 100, 'active', now() - interval '250 days'),
+('00000000-0000-4000-8000-000000000007', 'Quỹ Học Bổng Vùng Cao', 'quy@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000007', 'https://api.dicebear.com/9.x/notionists/svg?seed=hocbong', 'owner', 'verified', 100, 'active', now() - interval '240 days'),
+('00000000-0000-4000-8000-000000000008', 'Mái Ấm Y Tế', 'yte@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000008', 'https://api.dicebear.com/9.x/notionists/svg?seed=maism', 'owner', 'verified', 100, 'active', now() - interval '220 days'),
+-- Tài khoản này có 75 điểm nền, bị trừ 30 do gian lận đã xác nhận => 45 điểm (<50) và bị khóa.
+('00000000-0000-4000-8000-000000000009', 'Tài khoản nghi vấn', 'xau@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000009', 'https://api.dicebear.com/9.x/notionists/svg?seed=xau', 'owner', 'none', 45, 'locked', now() - interval '20 days'),
+('00000000-0000-4000-8000-000000000010', 'Lan Phương', 'collab@demo.vn', '$2b$10$SGBsGHYZFIZUYuvBfr1h2.d40mMVI0GuWAV6K316qUDeL1ajDTKDa', '0900000010', 'https://api.dicebear.com/9.x/notionists/svg?seed=lanphuong', 'backer', 'verified', 100, 'active', now() - interval '160 days');
 
 -- Tài khoản demo đã được xác thực email từ trước.
 UPDATE users SET email_verified_at = created_at;
@@ -40,73 +43,91 @@ INSERT INTO categories (id, name, description) VALUES
 -- PROJECTS (10 dự án)
 -- ============================================================
 INSERT INTO projects
-(id, owner_id, category_id, title, description, cover_image_url, cover_emoji,
+(id, project_code, owner_id, category_id, title, description, cover_image_url, cover_emoji,
  goal_amount, start_date, end_date, status, ai_success_score, fraud_risk_score, created_at)
 VALUES
-('20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000002',
+('20000000-0000-4000-8000-000000000001', 'DA-2026-0001', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000002',
  'Hồi sinh sông quê — 10km không rác',
  'Thu gom rác, lắp lưới chắn rác và tập huấn phân loại cho 2.000 hộ dân ven sông. Mục tiêu 10km sông không còn rác thải sinh hoạt.',
  'https://picsum.photos/seed/song-que/900/500', '🌊',
  500000000, CURRENT_DATE - 60, CURRENT_DATE + 30, 'active', 78, 12, now() - interval '60 days'),
 
-('20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000001',
+('20000000-0000-4000-8000-000000000002', 'DA-2026-0002', '00000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000001',
  'Học bổng vùng cao 2026 — 200 suất',
  'Học bổng, xe đạp và sách cho 200 học sinh dân tộc thiểu số ở 5 huyện vùng cao. Mỗi suất trị giá 1,5 triệu đồng.',
  'https://picsum.photos/seed/hoc-bong/900/500', '🎒',
  300000000, CURRENT_DATE - 80, CURRENT_DATE + 10, 'active', 91, 5, now() - interval '80 days'),
 
-('20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000008', '10000000-0000-4000-8000-000000000003',
+-- Đã đạt 150% (225/150 triệu) và đang trong 5 ngày nhận tiền.
+('20000000-0000-4000-8000-000000000003', 'DA-2026-0003', '00000000-0000-4000-8000-000000000008', '10000000-0000-4000-8000-000000000003',
  'Máy lọc nước cho trạm y tế xã',
  'Lắp 10 máy lọc nước và trang bị tủ thuốc thiết yếu cho các trạm y tế xã vùng lũ.',
  'https://picsum.photos/seed/nuoc-sach/900/500', '💧',
- 150000000, CURRENT_DATE - 150, CURRENT_DATE - 20, 'awaiting_disbursement', 88, 8, now() - interval '150 days'),
+ 150000000, CURRENT_DATE - 150, CURRENT_DATE - 20, 'payment_collection', 88, 8, now() - interval '150 days'),
 
-('20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000005',
+('20000000-0000-4000-8000-000000000004', 'DA-2026-0004', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000005',
  'Lễ hội làng nghề truyền thống',
- 'Khôi phục lễ hội làng nghề với các gian hàng thủ công, biểu diễn dân gian và tour trải nghiệm. Dự án all-or-nothing đã hết hạn.',
+ 'Khôi phục lễ hội làng nghề với các gian hàng thủ công, biểu diễn dân gian và tour trải nghiệm. Chiến dịch đã hết hạn nhưng chưa đạt 150% mục tiêu.',
  'https://picsum.photos/seed/le-hoi/900/500', '🏮',
  200000000, CURRENT_DATE - 180, CURRENT_DATE - 45, 'failed', 34, 10, now() - interval '180 days'),
 
-('20000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000009', '10000000-0000-4000-8000-000000000004',
+('20000000-0000-4000-8000-000000000005', 'DA-2026-0005', '00000000-0000-4000-8000-000000000009', '10000000-0000-4000-8000-000000000004',
  'App gọi vốn siêu lợi nhuận (nghi vấn)',
  'Ứng dụng gọi vốn cam kết lợi nhuận 50%/tháng, hồ sơ pháp lý chưa đầy đủ. Đang chờ admin xác minh.',
  'https://picsum.photos/seed/goi-von/900/500', '⚠️',
  1000000000, CURRENT_DATE - 3, CURRENT_DATE + 57, 'pending_review', 18, 93, now() - interval '3 days'),
 
-('20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000001',
+('20000000-0000-4000-8000-000000000006', 'DA-2026-0006', '00000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000001',
  'Thư viện sách cho trẻ em miền núi',
- 'Xây 3 thư viện cộng đồng và tặng 5.000 đầu sách cho trẻ em miền núi.',
+ '<p>Xây <strong>3 thư viện cộng đồng</strong> và tặng <em>5.000 đầu sách</em> cho trẻ em miền núi.</p>',
  'https://picsum.photos/seed/thu-vien/900/500', '📚',
  250000000, CURRENT_DATE - 40, CURRENT_DATE + 50, 'active', 84, 6, now() - interval '40 days'),
 
-('20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000002',
+('20000000-0000-4000-8000-000000000007', 'DA-2026-0007', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000002',
  'Trồng 10.000 cây bản địa ven biển',
  'Trồng 10.000 cây bản địa ven biển để chống xói lở, kết hợp tập huấn cho thanh niên địa phương.',
  'https://picsum.photos/seed/cay-xanh/900/500', '🌱',
  400000000, CURRENT_DATE - 35, CURRENT_DATE + 60, 'active', 80, 7, now() - interval '35 days'),
 
-('20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000008', '10000000-0000-4000-8000-000000000003',
+('20000000-0000-4000-8000-000000000008', 'DA-2026-0008', '00000000-0000-4000-8000-000000000008', '10000000-0000-4000-8000-000000000003',
  'Xe cứu thương cho trạm y tế đảo',
  'Mua xe cứu thương và trang bị thiết bị cấp cứu cho trạm y tế trên đảo, rút ngắn thời gian chuyển bệnh.',
  'https://picsum.photos/seed/cuu-thuong/900/500', '🚑',
  800000000, CURRENT_DATE - 25, CURRENT_DATE + 70, 'active', 73, 9, now() - interval '25 days'),
 
-('20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000005',
+-- Đã thu đủ 150% (180/120 triệu) và được admin duyệt giải ngân.
+('20000000-0000-4000-8000-000000000009', 'DA-2026-0009', '00000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000005',
  'Bảo tồn nghề dệt thổ cẩm',
  'Hỗ trợ 30 hộ dệt thổ cẩm khôi phục khung dệt, mở lớp truyền nghề và tìm đầu ra ổn định.',
  'https://picsum.photos/seed/det-them/900/500', '🧵',
- 120000000, CURRENT_DATE - 120, CURRENT_DATE - 15, 'awaiting_disbursement', 89, 4, now() - interval '120 days'),
+ 120000000, CURRENT_DATE - 120, CURRENT_DATE - 15, 'disbursed', 89, 4, now() - interval '120 days'),
 
-('20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000004',
+('20000000-0000-4000-8000-000000000010', 'DA-2026-0010', '00000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000004',
  'Nông nghiệp sạch cho phụ nữ nông thôn',
  'Xây mô hình nông nghiệp sạch do phụ nữ nông thôn làm chủ, cung cấp giống và bao tiêu đầu ra.',
  'https://picsum.photos/seed/nong-nghiep/900/500', '🌾',
  350000000, CURRENT_DATE - 100, CURRENT_DATE - 10, 'canceled', 55, 11, now() - interval '100 days');
 
--- Ngày hoàn thành cho các chiến dịch đã kết thúc thành công.
+-- Mã dự án mẫu đã dùng tới 0010; tránh trùng khi tạo dự án mới.
+SELECT setval('project_code_seq', 10, true);
+
+-- Ngày hoàn thành cho các chiến dịch đã kết thúc gây quỹ.
 UPDATE projects
-   SET completed_at = end_date::timestamptz
- WHERE status IN ('successful', 'awaiting_disbursement', 'disbursed');
+   SET completed_at = end_date::timestamptz,
+       settled_at = end_date::timestamptz
+ WHERE status IN ('payment_collection', 'awaiting_disbursement', 'disbursed', 'failed', 'canceled');
+
+-- Dự án 3 đang nhận tiền: còn 4 ngày thanh toán, đã gửi email cam kết (2) 1 ngày trước.
+UPDATE projects
+   SET payment_deadline = now() + interval '4 days',
+       payment_notified_at = now() - interval '1 day'
+ WHERE id = '20000000-0000-4000-8000-000000000003';
+
+-- Dự án 9 đã thu đủ tiền trước khi chuyển sang giải ngân.
+UPDATE projects
+   SET payment_deadline = end_date::timestamptz + interval '5 days',
+       payment_notified_at = end_date::timestamptz
+ WHERE id = '20000000-0000-4000-8000-000000000009';
 
 -- ============================================================
 -- PROJECT COLLABORATORS
@@ -143,77 +164,83 @@ INSERT INTO rewards (id, project_id, title, description, min_amount, quantity_av
 ('30000000-0000-4000-8000-000000000021', '20000000-0000-4000-8000-000000000010', 'Gói nông sản 3 tháng', 'Nông sản sạch giao tận nhà trong 3 tháng.', 2000000, 50);
 
 -- ============================================================
--- PLEDGES (35 pledges)
+-- PLEDGES (34 cam kết — mỗi cặp dự án/nhà tài trợ là duy nhất)
+--  - Dự án đang gây quỹ: committed (chưa thanh toán).
+--  - Dự án đang nhận tiền: paid hoặc payment_due.
+--  - Dự án thất bại/đã dừng: canceled, nhà tài trợ không cần thanh toán.
 -- ============================================================
-INSERT INTO pledges (id, project_id, backer_id, reward_id, amount, is_anonymous, status, created_at) VALUES
-('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000004', NULL, 200000000, true, 'paid', now() - interval '45 days'),
-('40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000003', 100000000, false, 'paid', now() - interval '38 days'),
-('40000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000002', 30000000, false, 'paid', now() - interval '20 days'),
-('40000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000001', 10000000, false, 'paid', now() - interval '3 days'),
-('40000000-0000-4000-8000-000000000005', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000010', '30000000-0000-4000-8000-000000000001', 2500000, false, 'paid', now() - interval '1 day'),
+INSERT INTO pledges
+(id, project_id, backer_id, reward_id, amount, is_anonymous, status,
+ commitment_accepted_at, payment_due_at, paid_at, created_at)
+VALUES
+-- Dự án 1 — đang gây quỹ (342,5/500 triệu)
+('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000004', NULL, 200000000, true, 'committed', now() - interval '45 days', NULL, NULL, now() - interval '45 days'),
+('40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000003', 100000000, false, 'committed', now() - interval '38 days', NULL, NULL, now() - interval '38 days'),
+('40000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000002', 30000000, false, 'committed', now() - interval '20 days', NULL, NULL, now() - interval '20 days'),
+('40000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000001', 10000000, false, 'committed', now() - interval '3 days', NULL, NULL, now() - interval '3 days'),
+('40000000-0000-4000-8000-000000000005', '20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000010', '30000000-0000-4000-8000-000000000001', 2500000, false, 'committed', now() - interval '1 day', NULL, NULL, now() - interval '1 day'),
 
-('40000000-0000-4000-8000-000000000006', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000006', 150000000, false, 'paid', now() - interval '70 days'),
-('40000000-0000-4000-8000-000000000007', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000006', 100000000, true, 'paid', now() - interval '55 days'),
-('40000000-0000-4000-8000-000000000008', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000005', 20000000, false, 'paid', now() - interval '30 days'),
-('40000000-0000-4000-8000-000000000009', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000004', 15000000, false, 'paid', now() - interval '12 days'),
-('40000000-0000-4000-8000-000000000010', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000010', '30000000-0000-4000-8000-000000000004', 5000000, false, 'paid', now() - interval '8 days'),
-('40000000-0000-4000-8000-000000000011', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000004', 1000000, false, 'paid', now() - interval '4 days'),
+-- Dự án 2 — đang gây quỹ (291/300 triệu)
+('40000000-0000-4000-8000-000000000006', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000006', 150000000, false, 'committed', now() - interval '70 days', NULL, NULL, now() - interval '70 days'),
+('40000000-0000-4000-8000-000000000007', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000006', 100000000, true, 'committed', now() - interval '55 days', NULL, NULL, now() - interval '55 days'),
+('40000000-0000-4000-8000-000000000008', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000005', 20000000, false, 'committed', now() - interval '30 days', NULL, NULL, now() - interval '30 days'),
+-- Gộp hai cam kết cũ của cùng một nhà tài trợ (15 + 1 triệu) thành một cam kết 16 triệu.
+('40000000-0000-4000-8000-000000000009', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000004', 16000000, false, 'committed', now() - interval '12 days', NULL, NULL, now() - interval '12 days'),
+('40000000-0000-4000-8000-000000000010', '20000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000010', '30000000-0000-4000-8000-000000000004', 5000000, false, 'committed', now() - interval '8 days', NULL, NULL, now() - interval '8 days'),
 
-('40000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000008', 100000000, false, 'paid', now() - interval '120 days'),
-('40000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000008', 40000000, false, 'paid', now() - interval '100 days'),
-('40000000-0000-4000-8000-000000000014', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000007', 10000000, false, 'paid', now() - interval '60 days'),
-('40000000-0000-4000-8000-000000000015', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000007', 5000000, false, 'paid', now() - interval '45 days'),
+-- Dự án 3 — đang nhận tiền (225/150 triệu = 150%)
+('40000000-0000-4000-8000-000000000012', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000008', 120000000, false, 'paid', now() - interval '120 days', CURRENT_DATE - 20, now() - interval '18 days', now() - interval '120 days'),
+('40000000-0000-4000-8000-000000000013', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000008', 60000000, false, 'payment_due', now() - interval '100 days', now() + interval '4 days', NULL, now() - interval '100 days'),
+('40000000-0000-4000-8000-000000000014', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000007', 30000000, false, 'payment_due', now() - interval '60 days', now() + interval '4 days', NULL, now() - interval '60 days'),
+('40000000-0000-4000-8000-000000000015', '20000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000007', 15000000, false, 'paid', now() - interval '45 days', CURRENT_DATE - 20, now() - interval '17 days', now() - interval '45 days'),
 
-('40000000-0000-4000-8000-000000000016', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000010', 30000000, false, 'paid', now() - interval '150 days'),
-('40000000-0000-4000-8000-000000000017', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000010', 20000000, false, 'paid', now() - interval '130 days'),
-('40000000-0000-4000-8000-000000000018', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000009', 10000000, false, 'paid', now() - interval '110 days'),
-('40000000-0000-4000-8000-000000000019', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000009', 10000000, false, 'refunded', now() - interval '90 days'),
+-- Dự án 4 — thất bại: cam kết bị hủy, không cần thanh toán (70/200 triệu < 150%)
+('40000000-0000-4000-8000-000000000016', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000010', 30000000, false, 'canceled', now() - interval '150 days', NULL, NULL, now() - interval '150 days'),
+('40000000-0000-4000-8000-000000000017', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000010', 20000000, false, 'canceled', now() - interval '130 days', NULL, NULL, now() - interval '130 days'),
+('40000000-0000-4000-8000-000000000018', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000009', 10000000, false, 'canceled', now() - interval '110 days', NULL, NULL, now() - interval '110 days'),
+('40000000-0000-4000-8000-000000000019', '20000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000009', 10000000, false, 'canceled', now() - interval '90 days', NULL, NULL, now() - interval '90 days'),
 
-('40000000-0000-4000-8000-000000000020', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000013', 60000000, false, 'paid', now() - interval '32 days'),
-('40000000-0000-4000-8000-000000000021', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000013', 40000000, false, 'paid', now() - interval '25 days'),
-('40000000-0000-4000-8000-000000000022', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000012', 15000000, false, 'paid', now() - interval '14 days'),
-('40000000-0000-4000-8000-000000000023', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000012', 5000000, false, 'paid', now() - interval '6 days'),
+-- Dự án 6 — đang gây quỹ (120/250 triệu)
+('40000000-0000-4000-8000-000000000020', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000013', 60000000, false, 'committed', now() - interval '32 days', NULL, NULL, now() - interval '32 days'),
+('40000000-0000-4000-8000-000000000021', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000013', 40000000, false, 'committed', now() - interval '25 days', NULL, NULL, now() - interval '25 days'),
+('40000000-0000-4000-8000-000000000022', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000012', 15000000, false, 'committed', now() - interval '14 days', NULL, NULL, now() - interval '14 days'),
+('40000000-0000-4000-8000-000000000023', '20000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000012', 5000000, false, 'committed', now() - interval '6 days', NULL, NULL, now() - interval '6 days'),
 
-('40000000-0000-4000-8000-000000000024', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000015', 100000000, false, 'paid', now() - interval '2 days'),
-('40000000-0000-4000-8000-000000000025', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000015', 60000000, false, 'paid', now() - interval '18 days'),
-('40000000-0000-4000-8000-000000000026', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000014', 30000000, false, 'paid', now() - interval '12 days'),
-('40000000-0000-4000-8000-000000000027', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000014', 20000000, false, 'paid', now() - interval '7 days'),
+-- Dự án 7 — đang gây quỹ (210/400 triệu)
+('40000000-0000-4000-8000-000000000024', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000015', 100000000, false, 'committed', now() - interval '20 days', NULL, NULL, now() - interval '20 days'),
+('40000000-0000-4000-8000-000000000025', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000015', 60000000, false, 'committed', now() - interval '18 days', NULL, NULL, now() - interval '18 days'),
+('40000000-0000-4000-8000-000000000026', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000014', 30000000, false, 'committed', now() - interval '12 days', NULL, NULL, now() - interval '12 days'),
+('40000000-0000-4000-8000-000000000027', '20000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000014', 20000000, false, 'committed', now() - interval '7 days', NULL, NULL, now() - interval '7 days'),
 
-('40000000-0000-4000-8000-000000000028', '20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000003', NULL, 200000000, true, 'paid', now() - interval '5 days'),
-('40000000-0000-4000-8000-000000000029', '20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000017', 100000000, false, 'paid', now() - interval '15 days'),
-('40000000-0000-4000-8000-000000000030', '20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000016', 50000000, false, 'paid', now() - interval '9 days'),
+-- Dự án 8 — đang gây quỹ (350/800 triệu)
+('40000000-0000-4000-8000-000000000028', '20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000003', NULL, 200000000, true, 'committed', now() - interval '5 days', NULL, NULL, now() - interval '5 days'),
+('40000000-0000-4000-8000-000000000029', '20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000017', 100000000, false, 'committed', now() - interval '15 days', NULL, NULL, now() - interval '15 days'),
+('40000000-0000-4000-8000-000000000030', '20000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000016', 50000000, false, 'committed', now() - interval '9 days', NULL, NULL, now() - interval '9 days'),
 
-('40000000-0000-4000-8000-000000000031', '20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000019', 80000000, false, 'paid', now() - interval '90 days'),
-('40000000-0000-4000-8000-000000000032', '20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000019', 40000000, false, 'paid', now() - interval '70 days'),
-('40000000-0000-4000-8000-000000000033', '20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000018', 12000000, false, 'paid', now() - interval '4 days'),
+-- Dự án 9 — đã giải ngân (180/120 triệu = 150%)
+('40000000-0000-4000-8000-000000000031', '20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000003', '30000000-0000-4000-8000-000000000019', 100000000, false, 'paid', now() - interval '90 days', CURRENT_DATE - 15, now() - interval '13 days', now() - interval '90 days'),
+('40000000-0000-4000-8000-000000000032', '20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000005', '30000000-0000-4000-8000-000000000019', 60000000, false, 'paid', now() - interval '70 days', CURRENT_DATE - 15, now() - interval '12 days', now() - interval '70 days'),
+('40000000-0000-4000-8000-000000000033', '20000000-0000-4000-8000-000000000009', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000018', 20000000, false, 'paid', now() - interval '30 days', CURRENT_DATE - 15, now() - interval '12 days', now() - interval '30 days'),
 
-('40000000-0000-4000-8000-000000000034', '20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000021', 25000000, false, 'paid', now() - interval '6 days'),
-('40000000-0000-4000-8000-000000000035', '20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000020', 20000000, false, 'paid', now() - interval '2 days');
+-- Dự án 10 — đã dừng: cam kết bị hủy (45/350 triệu)
+('40000000-0000-4000-8000-000000000034', '20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000021', 25000000, false, 'canceled', now() - interval '95 days', NULL, NULL, now() - interval '95 days'),
+('40000000-0000-4000-8000-000000000035', '20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000004', '30000000-0000-4000-8000-000000000020', 20000000, false, 'canceled', now() - interval '90 days', NULL, NULL, now() - interval '90 days');
 
 -- ============================================================
 -- TRANSACTIONS
---  Mỗi pledge đã thanh toán sinh 1 giao dịch payment.
+--  Chỉ cam kết đã thanh toán mới sinh giao dịch payment.
 -- ============================================================
-INSERT INTO transactions (pledge_id, project_id, type, amount, method, gateway_ref, status, created_at)
+INSERT INTO transactions
+(pledge_id, project_id, type, amount, method, gateway_ref, status, created_at, processed_at)
 SELECT p.id, p.project_id, 'payment', p.amount, 'VNPay',
-       'VNP-' || upper(substring(p.id::text, 1, 8)), 'success', p.created_at
+       'VNP-' || replace(upper(p.id::text), '-', ''), 'success',
+       coalesce(p.paid_at, p.created_at), coalesce(p.paid_at, p.created_at)
   FROM pledges p
  WHERE p.status = 'paid';
 
--- Hoàn tiền cho pledge đã refund
+-- Giải ngân dự án 9 (đã thu đủ 180 triệu và được admin duyệt).
 INSERT INTO transactions (id, pledge_id, project_id, type, amount, method, gateway_ref, status, created_at) VALUES
-('50000000-0000-4000-8000-000000000001', '40000000-0000-4000-8000-000000000019', '20000000-0000-4000-8000-000000000004', 'refund', 10000000, 'VNPay', 'VNP-RF-1001', 'success', now() - interval '40 days');
-
--- Giải ngân
-INSERT INTO transactions (id, pledge_id, project_id, type, amount, method, gateway_ref, status, created_at) VALUES
-('50000000-0000-4000-8000-000000000101', NULL, '20000000-0000-4000-8000-000000000003', 'payout', 100000000, 'bank_transfer', 'PAYOUT-P3-01', 'success', now() - interval '10 days'),
-('50000000-0000-4000-8000-000000000102', NULL, '20000000-0000-4000-8000-000000000009', 'payout', 100000000, 'bank_transfer', 'PAYOUT-P9-01', 'pending', now() - interval '2 days'),
-('50000000-0000-4000-8000-000000000103', NULL, '20000000-0000-4000-8000-000000000001', 'payout', 50000000, 'bank_transfer', 'PAYOUT-P1-01', 'pending', now() - interval '1 day');
-
--- Dự án đã giải ngân xong chuyển sang trạng thái đã giải ngân.
-UPDATE projects
-   SET status = 'disbursed'
- WHERE id = '20000000-0000-4000-8000-000000000003';
+('50000000-0000-4000-8000-000000000101', NULL, '20000000-0000-4000-8000-000000000009', 'payout', 180000000, 'bank_transfer', 'PAYOUT-P9-01', 'success', now() - interval '10 days');
 
 -- Người duyệt + thời điểm giải ngân của giao dịch mẫu.
 UPDATE transactions
@@ -310,27 +337,29 @@ INSERT INTO ai_predictions (project_id, success_probability, model_version, feat
 -- ============================================================
 -- FRAUD FLAGS
 -- ============================================================
-INSERT INTO fraud_flags (id, entity_type, entity_id, risk_score, reason, flagged_at, review_status) VALUES
-('80000000-0000-4000-8000-000000000001', 'project', '20000000-0000-4000-8000-000000000005', 93, 'Mô tả cam kết lợi nhuận 50%/tháng bất thường, thiếu giấy tờ pháp lý, chủ dự án có trust_score 21.', now() - interval '2 days', 'pending'),
-('80000000-0000-4000-8000-000000000002', 'pledge', '40000000-0000-4000-8000-000000000028', 81, 'Giao dịch 200 triệu đồng ẩn danh từ tài khoản mới, tần suất bất thường trong 5 phút.', now() - interval '1 day', 'pending'),
-('80000000-0000-4000-8000-000000000003', 'user', '00000000-0000-4000-8000-000000000009', 88, 'Tạo 4 dự án trong 24 giờ, nhiều tài khoản dùng chung IP, trust_score thấp.', now() - interval '3 days', 'pending');
+INSERT INTO fraud_flags
+(id, entity_type, entity_id, risk_score, reason, flagged_at, review_status, reviewed_by, reviewed_at)
+VALUES
+('80000000-0000-4000-8000-000000000001', 'project', '20000000-0000-4000-8000-000000000005', 93, 'Mô tả cam kết lợi nhuận 50%/tháng bất thường, thiếu giấy tờ pháp lý, chủ dự án có điểm tín nhiệm 45 (dưới ngưỡng an toàn).', now() - interval '2 days', 'pending', NULL, NULL),
+('80000000-0000-4000-8000-000000000002', 'pledge', '40000000-0000-4000-8000-000000000028', 81, 'Cam kết 200 triệu đồng ẩn danh, cao bất thường so với lịch sử tài trợ và trùng IP với tài khoản khác.', now() - interval '1 day', 'pending', NULL, NULL),
+('80000000-0000-4000-8000-000000000003', 'user', '00000000-0000-4000-8000-000000000009', 88, 'Tạo nhiều dự án trong 24 giờ, nhiều tài khoản dùng chung IP. Gian lận đã được xác nhận, tài khoản bị khóa.', now() - interval '3 days', 'confirmed', '00000000-0000-4000-8000-000000000001', now() - interval '2 days');
 
 -- ============================================================
 -- REPORTS
 -- ============================================================
 INSERT INTO reports (id, project_id, reporter_id, reason, status, created_at) VALUES
 ('90000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000002', 'Nội dung cam kết lợi nhuận bất thường, nghi lừa đảo.', 'open', now() - interval '2 days'),
-('90000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000003', 'Dự án đã dừng nhưng chưa thấy thông báo hoàn tiền.', 'reviewed', now() - interval '5 days');
+('90000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000010', '00000000-0000-4000-8000-000000000003', 'Dự án đã dừng nhưng chưa thấy thông báo hủy cam kết cho nhà tài trợ.', 'reviewed', now() - interval '5 days');
 
 -- ============================================================
 -- NOTIFICATIONS
 -- ============================================================
 INSERT INTO notifications (id, user_id, type, content, link, is_read, created_at) VALUES
-('a0000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'pledge_success', 'Tài trợ 10.000.000đ cho “Hồi sinh sông quê” thành công.', '/du-an/20000000-0000-4000-8000-000000000001', false, now() - interval '3 days'),
+('a0000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'pledge', 'Đã ghi nhận cam kết 10.000.000đ cho “Hồi sinh sông quê”. Bạn chỉ thanh toán sau khi dự án thành công.', '/du-an/20000000-0000-4000-8000-000000000001', false, now() - interval '3 days'),
 ('a0000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'ai', 'AI gợi ý: “Học bổng vùng cao 2026” phù hợp 88% với bạn.', '/du-an/20000000-0000-4000-8000-000000000002', false, now() - interval '2 days'),
-('a0000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'refund', 'Khoản tài trợ 10.000.000đ cho “Lễ hội làng nghề” đã được hoàn.', '/ca-nhan', true, now() - interval '40 days'),
+('a0000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 'project', 'Dự án “Lễ hội làng nghề” chưa đạt 150% mục tiêu. Cam kết 30.000.000đ đã được hủy, bạn không cần thanh toán.', '/du-an/20000000-0000-4000-8000-000000000004', true, now() - interval '40 days'),
 ('a0000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'comment', 'Chủ dự án đã trả lời bình luận của bạn tại “Hồi sinh sông quê”.', '/du-an/20000000-0000-4000-8000-000000000001', false, now() - interval '3 days'),
-('a0000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000006', 'payout', 'Yêu cầu giải ngân 50.000.000đ đang chờ admin duyệt.', '/quan-ly/20000000-0000-4000-8000-000000000001', false, now() - interval '1 day'),
+('a0000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000008', 'project', 'Dự án “Máy lọc nước cho trạm y tế xã” đã thành công với 225.000.000đ cam kết và đang nhận tiền trong 5 ngày.', '/quan-ly/20000000-0000-4000-8000-000000000003', false, now() - interval '1 day'),
 ('a0000000-0000-4000-8000-000000000006', '00000000-0000-4000-8000-000000000006', 'comment', 'Có bình luận mới trong dự án “Hồi sinh sông quê”.', '/du-an/20000000-0000-4000-8000-000000000001', false, now() - interval '4 days'),
 ('a0000000-0000-4000-8000-000000000007', '00000000-0000-4000-8000-000000000001', 'fraud', 'AI phát hiện dự án có rủi ro gian lận 93% cần xác minh.', '/admin/gian-lan', false, now() - interval '2 days'),
 ('a0000000-0000-4000-8000-000000000008', '00000000-0000-4000-8000-000000000001', 'project', 'Dự án “App gọi vốn siêu lợi nhuận” đang chờ duyệt.', '/admin/duyet-du-an', false, now() - interval '3 days'),

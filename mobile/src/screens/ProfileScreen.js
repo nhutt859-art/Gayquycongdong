@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Linking, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { api } from '../lib/api';
@@ -501,6 +501,7 @@ export default function ProfileScreen({ navigation }) {
                   <Text style={{ fontWeight: '800', fontSize: 13 }} numberOfLines={2}>{p.project_title}</Text>
                   <Text style={{ fontSize: 10, color: colors.muted, marginTop: 2 }}>
                     {formatDateTime(p.created_at)} · {vnd(p.amount)}
+                    {p.project_code ? ` · ${p.project_code}` : ''}
                     {p.reward_title ? ` · ${p.reward_title}` : ''}
                   </Text>
                 </View>
@@ -509,6 +510,21 @@ export default function ProfileScreen({ navigation }) {
                   tone={p.status === 'paid' ? 'emerald' : p.status === 'failed' ? 'red' : 'amber'}
                 />
               </View>
+              {p.status === 'payment_due' && p.payment_url ? (
+                <View style={{ marginTop: 8 }}>
+                  <Text style={{ fontSize: 11, color: colors.amber, marginBottom: 6 }}>
+                    Hạn thanh toán {formatDate(p.payment_due_at || p.payment_deadline)}. Quá hạn bị trừ 10 điểm tín nhiệm.
+                  </Text>
+                  <Button
+                    title="Thanh toán qua VNPay"
+                    onPress={() =>
+                      Linking.openURL(p.payment_url).catch(() =>
+                        toast('Không mở được cổng thanh toán.', 'error'),
+                      )
+                    }
+                  />
+                </View>
+              ) : null}
               <Pressable
                 onPress={() => navigation.navigate('ProjectDetail', { id: p.project_id })}
                 style={{ marginTop: 6 }}

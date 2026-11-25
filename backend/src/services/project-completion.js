@@ -1,7 +1,6 @@
 import { notify, notifyAdmins } from './notifications.js';
-import { applyTrustEvent } from './trust.js';
 
-/** Gửi thông báo cho người theo dõi, nhà tài trợ đã thanh toán và cộng tác viên. */
+/** Gửi thông báo cho người theo dõi, nhà tài trợ đã cam kết và cộng tác viên. */
 export async function notifyAudience(db, projectId, { type = 'update', content, link, excludeUserId = null }) {
   await db.query(
     `insert into notifications (user_id, type, content, link)
@@ -9,9 +8,11 @@ export async function notifyAudience(db, projectId, { type = 'update', content, 
        from (
          select user_id from follows where project_id = $1
          union
-         select backer_id from pledges where project_id = $1 and status = 'paid'
+         select backer_id from pledges
+          where project_id = $1 and status in ('committed', 'payment_due', 'paid', 'defaulted')
          union
-         select user_id from project_collaborators where project_id = $1 and accepted_at is not null
+         select user_id from project_collaborators
+          where project_id = $1 and accepted_at is not null
        ) x
       where ($5::uuid is null or x.user_id <> $5)`,
     [projectId, type, content, link, excludeUserId],
@@ -60,67 +61,31 @@ export function vnDate(value) {
 }
 
 /**
- * Tạo yêu cầu giải ngân cho phần tiền chưa được yêu cầu/giải ngân.
+ * Tạo yêu cầu giải ngân cho phần tiền **đã thanh toán** chưa được yêu cầu/giải ngân.
+ * Cam kết chưa thanh toán không được tính vào số tiền giải ngân.
  * Trả về null nếu dự án đã được yêu cầu giải ngân toàn bộ.
  */
 export async function createPendingPayout(db, project) {
   const paid = await db.query(
     `select coalesce(sum(amount), 0)::numeric as total
+       from pledges
+      where project_id = $1 and status = 'paid'`,
+    [project.id],
+  );
+  const requested = await db.query(
+    `select coalesce(sum(amount), 0)::numeric as total
        from transactions
       where project_id = $1 and type = 'payout' and status in ('pending', 'success')`,
     [project.id],
   );
-  const remaining = Number(project.current_amount) - Number(paid.rows[0].total);
+  const remaining = Number(paid.rows[0]?.total || 0) - Number(requested.rows[0]?.total || 0);
   if (remaining < 1) return null;
 
+  const ref = `PAYOUT-AUTO-${String(project.project_code || project.id).replace(/[^A-Za-z0-9]/g, '')}-${Date.now()}`;
   const { rows } = await db.query(
     `insert into transactions (project_id, type, amount, method, gateway_ref, status)
      values ($1, 'payout', $2, 'bank_transfer', $3, 'pending') returning *`,
-    [project.id, remaining, `PAYOUT-AUTO-${String(project.id).slice(0, 8).toUpperCase()}`],
+    [project.id, remaining, ref.slice(0, 80)],
   );
   return rows[0];
-}
-
-/** Thông báo khi dự án đạt mục tiêu và chuyển sang “Chờ giải ngân”. */
-export async function announceCompletion(db, project, { actorId = null, payout = null } = {}) {
-  const amountText = Number(project.current_amount).toLocaleString('vi-VN');
-  const payoutText = payout
-    ? ` Yêu cầu giải ngân ${Number(payout.amount).toLocaleString('vi-VN')}đ đã được tạo và chỉ được duyệt từ ngày ${vnDate(project.end_date)}.`
-    : '';
-
-  await notifyStakeholders(db, project, {
-    type: 'payout',
-    content: `Chiến dịch “${project.title}” đã đạt mục tiêu với ${amountText}đ, ngừng nhận tài trợ và chuyển sang trạng thái “Chờ giải ngân”.${payoutText}`,
-    ownerContent: `Dự án “${project.title}” đã đạt mục tiêu với ${amountText}đ và chuyển sang trạng thái “Chờ giải ngân”.${payoutText}`,
-    adminContent: `Dự án “${project.title}” đã đạt mục tiêu với ${amountText}đ và đang chờ giải ngân.${payoutText}`,
-    adminLink: '/admin/giai-ngan',
-    actorId,
-  });
-}
-
-/**
- * Tự chuyển dự án sang “Chờ giải ngân” khi tiền đã gọi đạt mục tiêu, đồng thời
- * tạo yêu cầu giải ngân chờ admin duyệt (chỉ duyệt được khi tới hạn).
- */
-export async function completeProjectIfFunded(db, projectId, { actorId = null } = {}) {
-  const { rows } = await db.query(
-    `update projects
-        set status = 'awaiting_disbursement', completed_at = now()
-      where id = $1 and status = 'active' and current_amount >= goal_amount
-      returning *`,
-    [projectId],
-  );
-  if (!rows.length) return null;
-
-  const project = rows[0];
-  await applyTrustEvent(db, {
-    userId: project.owner_id,
-    reason: 'campaign_completed',
-    referenceId: project.id,
-    note: `Hoàn thành chiến dịch “${project.title}”.`,
-    createdAt: project.completed_at || new Date(),
-  });
-  const payout = await createPendingPayout(db, project);
-  await announceCompletion(db, project, { actorId, payout });
-  return { project, payout };
 }

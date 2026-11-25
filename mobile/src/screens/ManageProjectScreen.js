@@ -10,6 +10,7 @@ import {
   formatDate,
   formatDateTime,
   pledgeStatusVi,
+  stripHtml,
   todayISO,
   transactionStatusVi,
   vnd,
@@ -79,6 +80,7 @@ export default function ManageProjectScreen({ navigation, route }) {
     try {
       const data = await api.get(`/projects/${id}`);
       setProject(data);
+      setCloseOutcome(data.is_success_reached ? 'successful' : 'failed');
       setForm({
         title: data.title,
         description: data.description,
@@ -333,15 +335,15 @@ export default function ManageProjectScreen({ navigation, route }) {
     confirmAction(
       'Kết thúc chiến dịch?',
       closeOutcome === 'successful'
-        ? 'Dự án sẽ chuyển sang trạng thái “Chờ giải ngân” và có thể yêu cầu giải ngân.'
+        ? 'Dự án đã đạt ngưỡng 150%. Hệ thống sẽ chuyển sang giai đoạn “Đang nhận tiền” và gửi email kèm mã QR thanh toán cho nhà tài trợ.'
         : closeOutcome === 'failed'
-          ? 'Dự án sẽ được đánh dấu thất bại và hoàn tiền cho nhà tài trợ.'
-          : 'Dự án sẽ bị dừng và hoàn tiền cho nhà tài trợ.',
+          ? 'Dự án sẽ được đánh dấu thất bại. Toàn bộ cam kết bị hủy và nhà tài trợ không phải thanh toán.'
+          : 'Dự án sẽ bị dừng. Toàn bộ cam kết bị hủy và nhà tài trợ không phải thanh toán.',
       async () => {
         setCloseBusy(true);
         try {
-          await api.post(`/projects/${id}/close`, { outcome: closeOutcome });
-          toast('Đã cập nhật trạng thái chiến dịch.', 'success');
+          const data = await api.post(`/projects/${id}/close`, { outcome: closeOutcome });
+          toast(data?.message || 'Đã cập nhật trạng thái chiến dịch.', 'success');
           await Promise.all([load(), refreshSession()]);
         } catch (err) {
           toast(err.message, 'error');
@@ -414,9 +416,9 @@ export default function ManageProjectScreen({ navigation, route }) {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 10 }}>
           <View style={{ width: '50%', padding: 3 }}>
             <View style={{ backgroundColor: colors.white, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 10 }}>
-              <Text style={{ fontSize: 10, color: colors.muted }}>Đã huy động</Text>
+              <Text style={{ fontSize: 10, color: colors.muted }}>Đã cam kết</Text>
               <Text style={{ fontSize: 16, fontWeight: '900', color: colors.primary, marginTop: 2 }}>
-                {vnd(project.current_amount)}
+                {vnd(project.committed_amount ?? project.current_amount)}
               </Text>
             </View>
           </View>
@@ -455,7 +457,15 @@ export default function ManageProjectScreen({ navigation, route }) {
     );
   }
 
-  const canClose = isOwner && ['active', 'pending_review', 'draft'].includes(project.status);
+  const canClose = isOwner && project.status === 'active';
+  const isSuccessReached = Boolean(project.is_success_reached);
+  const successTarget = Number(
+    project.success_target_amount || Math.round(Number(project.goal_amount) * 1.5),
+  );
+  const outstanding = Number(
+    project.payment?.outstanding_amount ??
+      Math.max(0, Number(project.committed_amount || 0) - Number(project.paid_amount || 0)),
+  );
 
   return (
     <Screen>
@@ -469,7 +479,7 @@ export default function ManageProjectScreen({ navigation, route }) {
             </View>
             <Text style={{ fontWeight: '800', fontSize: 14, marginTop: 5 }} numberOfLines={2}>{project.title}</Text>
             <Text style={{ fontSize: 10, color: colors.muted, marginTop: 2 }}>
-              {daysLeft(project.end_date)} · {vnd(project.current_amount)} / {vnd(project.goal_amount)}
+              {daysLeft(project.end_date)} · {vnd(project.committed_amount ?? project.current_amount)} / {vnd(project.goal_amount)}
             </Text>
           </View>
         </View>
@@ -632,7 +642,7 @@ export default function ManageProjectScreen({ navigation, route }) {
               <Card key={u.id} style={{ padding: 12, marginBottom: 8 }}>
                 <Text style={{ fontWeight: '800' }}>{u.title}</Text>
                 <Text style={{ fontSize: 10, color: colors.soft, marginTop: 2 }}>{formatDateTime(u.created_at)}</Text>
-                <Text style={{ fontSize: 12, color: '#334155', marginTop: 5, lineHeight: 18 }}>{u.content}</Text>
+                <Text style={{ fontSize: 12, color: '#334155', marginTop: 5, lineHeight: 18 }}>{stripHtml(u.content)}</Text>
                 <ContentImages images={asArray(u.image_urls)} />
               </Card>
             ))
@@ -829,6 +839,19 @@ export default function ManageProjectScreen({ navigation, route }) {
               />
             </Card>
           ) : null}
+          {project.status === 'payment_collection' ? (
+            <Card style={{ padding: 14, marginBottom: 10, borderColor: '#bae6fd', backgroundColor: '#f0f9ff' }}>
+              <Text style={{ fontWeight: '900', fontSize: 14, color: '#075985' }}>Đang nhận tiền từ nhà tài trợ</Text>
+              <Text style={{ fontSize: 12, color: '#075985', marginTop: 4, lineHeight: 18 }}>
+                Hạn thanh toán {formatDate(project.payment?.deadline)} · Đã thu {vnd(project.paid_amount)} /{' '}
+                {vnd(project.committed_amount)} cam kết · Còn phải thu {vnd(outstanding)}.
+              </Text>
+              <Text style={{ fontSize: 11, color: '#0369a1', marginTop: 4, lineHeight: 16 }}>
+                Nhắc nhở sau 2 ngày; quá hạn trừ 10 điểm tín nhiệm mỗi cam kết. Sau khi hết thời gian thu tiền mới có thể
+                giải ngân.
+              </Text>
+            </Card>
+          ) : null}
           <Card style={{ padding: 14 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <SectionHeader title="Giải ngân" subtitle={`Có thể rút: ${vnd(project.available_for_payout || 0)}`} />
@@ -836,6 +859,16 @@ export default function ManageProjectScreen({ navigation, route }) {
                 label={disbursementStatusVi[project.disbursement?.status] || 'Chưa giải ngân'}
                 tone={project.disbursement?.is_disbursed ? 'emerald' : 'amber'}
               />
+            </View>
+            <View style={{ flexDirection: 'row', marginBottom: 10 }}>
+              <View style={{ flex: 1, backgroundColor: colors.slateSoft, borderRadius: 9, padding: 9, marginRight: 6 }}>
+                <Text style={{ fontSize: 10, color: colors.muted }}>Đã cam kết</Text>
+                <Text style={{ fontSize: 14, fontWeight: '800' }}>{vnd(project.committed_amount ?? project.current_amount)}</Text>
+              </View>
+              <View style={{ flex: 1, backgroundColor: colors.slateSoft, borderRadius: 9, padding: 9 }}>
+                <Text style={{ fontSize: 10, color: colors.muted }}>Đã thanh toán</Text>
+                <Text style={{ fontSize: 14, fontWeight: '800', color: colors.primary }}>{vnd(project.paid_amount)}</Text>
+              </View>
             </View>
             <View style={{ flexDirection: 'row', marginBottom: 10 }}>
               <View style={{ flex: 1, backgroundColor: colors.slateSoft, borderRadius: 9, padding: 9, marginRight: 6 }}>
@@ -873,7 +906,8 @@ export default function ManageProjectScreen({ navigation, route }) {
               </View>
             )}
             <Text style={{ fontSize: 10, color: colors.soft, marginTop: 8 }}>
-              Chỉ giải ngân khi dự án hoàn thành và tới ngày kết thúc. Sau khi admin duyệt, dự án chuyển sang “Đã giải ngân”; bấm “Bắt đầu triển khai” khi sẵn sàng.
+              Chỉ giải ngân trên tiền nhà tài trợ đã thanh toán thực tế, sau khi kết thúc thời gian thu tiền. Sau khi admin
+              duyệt, dự án chuyển sang “Đã giải ngân”; bấm “Bắt đầu triển khai” khi sẵn sàng.
             </Text>
           </Card>
 
@@ -922,7 +956,15 @@ export default function ManageProjectScreen({ navigation, route }) {
                   </View>
                   <Badge
                     label={pledgeStatusVi[p.status] || p.status}
-                    tone={p.status === 'paid' ? 'emerald' : p.status === 'failed' ? 'red' : 'amber'}
+                    tone={
+                      p.status === 'paid'
+                        ? 'emerald'
+                        : p.status === 'payment_due'
+                          ? 'amber'
+                          : ['defaulted', 'failed'].includes(p.status)
+                            ? 'red'
+                            : 'indigo'
+                    }
                   />
                 </View>
               </Card>
@@ -931,13 +973,21 @@ export default function ManageProjectScreen({ navigation, route }) {
 
           {canClose ? (
             <Card style={{ padding: 14, marginTop: 10 }}>
-              <SectionHeader title="Kết thúc chiến dịch" subtitle="Chọn kết quả trước khi xác nhận" />
+              <SectionHeader
+                title="Kết thúc gây quỹ"
+                subtitle={isSuccessReached ? `Đã đạt ngưỡng ${vnd(successTarget)}` : `Chưa đạt ngưỡng ${vnd(successTarget)}`}
+              />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 }}>
-                {[
-                  ['successful', 'Chờ giải ngân'],
-                  ['failed', 'Thất bại'],
-                  ['canceled', 'Dừng'],
-                ].map(([key, label]) => (
+                {(isSuccessReached
+                  ? [
+                      ['successful', 'Chốt thành công'],
+                      ['canceled', 'Dừng'],
+                    ]
+                  : [
+                      ['failed', 'Thất bại'],
+                      ['canceled', 'Dừng'],
+                    ]
+                ).map(([key, label]) => (
                   <Pressable
                     key={key}
                     onPress={() => setCloseOutcome(key)}
@@ -957,8 +1007,10 @@ export default function ManageProjectScreen({ navigation, route }) {
                 ))}
               </View>
               <Button title="Kết thúc chiến dịch" variant="danger" loading={closeBusy} onPress={closeProject} />
-              <Text style={{ fontSize: 10, color: colors.amber, marginTop: 6 }}>
-                Chỉ đánh dấu thành công khi dự án đã đạt mục tiêu. Nếu chưa đạt, chọn Thất bại hoặc Dừng.
+              <Text style={{ fontSize: 10, color: colors.amber, marginTop: 6, lineHeight: 15 }}>
+                {isSuccessReached
+                  ? 'Chốt thành công sẽ chuyển dự án sang nhận tiền và gửi email thanh toán kèm mã QR cho nhà tài trợ (hạn 5 ngày).'
+                  : 'Hệ thống tự xét khi hết thời gian gây quỹ. Nếu chưa đạt 150%, dự án thất bại và các cam kết được hủy.'}
               </Text>
             </Card>
           ) : null}

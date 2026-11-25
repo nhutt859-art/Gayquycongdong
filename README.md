@@ -72,7 +72,7 @@ Database cũ nâng cấp bằng:
 
 ```powershell
 npm run db:migrate-trust
-npm run trust:recompute -- --preserve
+npm run trust:recompute
 ```
 
 ### 2. Frontend
@@ -120,12 +120,12 @@ Bộ dữ liệu được sinh có kiểm soát để tái hiện hoạt động
 
 | Nhóm | Quy mô hiện tại |
 |---|---|
-| Người dùng | 1.240 tài khoản, có KYC/tín nhiệm/lịch sử hoạt động |
-| Dự án | 200 dự án: 112 thành công, 64 thất bại, 16 đang gây quỹ, 5 chờ duyệt, 3 đã dừng |
-| Gói tri ân | 523 gói |
-| Tài trợ | 6.629 pledge, 7.178 giao dịch |
-| Tương tác | 499 bản tin, 1.181 bình luận, 2.944 theo dõi, 24 cộng tác viên |
-| Kiểm chứng | 9 cảnh báo gian lận, 13 báo cáo người dùng |
+| Người dùng | 1.245 tài khoản, có KYC/tín nhiệm/lịch sử hoạt động |
+| Dự án | 202 dự án: 113 thành công, 64 thất bại, 17 đang gây quỹ, 5 chờ duyệt, 3 đã dừng |
+| Gói tri ân | 527 gói |
+| Tài trợ | 6.637 pledge, 7.196 giao dịch |
+| Tương tác | 502 bản tin, 1.185 bình luận, 2.947 theo dõi, 25 cộng tác viên |
+| Kiểm chứng | 9 cảnh báo gian lận, 14 báo cáo người dùng |
 
 Dữ liệu có phân bố hợp lý theo thời gian: tài khoản mở trước dự án, dự án kết thúc trước hoặc đúng thời điểm hiện tại, giao dịch không vượt quá ngày hiện tại, số tiền huy động được tính lại từ pledge thay vì gán tay. Một số dự án được cố ý tạo tín hiệu xấu (KYC chưa xác thực, mô tả cam kết lợi nhuận, kêu gọi chuyển khoản ngoài nền tảng) để mô hình gian lận có bằng chứng thật.
 
@@ -133,28 +133,28 @@ Script kiểm tra `--dry-run` sẽ chặn các lỗi như pledge trước ngày 
 
 ## AI dự đoán thành công
 
-Mô hình hiện tại: **`success-model-v4.0`** — logistic regression chuẩn hoá, huấn luyện trên **176 dự án đã kết thúc** (112 thành công, 64 thất bại) và kiểm định chéo **5 fold** trước khi đưa vào sử dụng. Giao diện chỉ hiển thị nhãn thân thiện “Mô hình dự đoán thành công v4.0”, không lộ mã kỹ thuật nội bộ.
+Mô hình hiện tại: **`success-model-v4.0`** — logistic regression chuẩn hoá, huấn luyện trên **177 dự án đã kết thúc** (113 thành công, 64 thất bại) và kiểm định chéo **5 fold** trước khi đưa vào sử dụng. Giao diện chỉ hiển thị nhãn thân thiện “Mô hình dự đoán thành công v4.0”, không lộ mã kỹ thuật nội bộ.
 
 | Chỉ số | Giá trị |
 |---|---|
-| AUC | 0.704 |
-| Accuracy | 0.704 |
-| Precision | 0.719 |
-| Recall | 0.879 |
-| F1 | 0.789 |
-| Brier | 0.195 |
-| Baseline (đoán theo đa số) | 0.636 |
+| AUC | 0.716 |
+| Accuracy | 0.695 |
+| Precision | 0.716 |
+| Recall | 0.861 |
+| F1 | 0.780 |
+| Brier | 0.192 |
+| Baseline (đoán theo đa số) | 0.638 |
 
 6 tín hiệu đầu vào, đều có trước khi chiến dịch chạy:
 
 | Tín hiệu | Hệ số | Ý nghĩa |
 |---|---|---|
-| `log_goal` — log mục tiêu | −0.2913 | Mục tiêu càng lớn càng khó đạt |
-| `duration_days` — thời lượng | −0.3674 | Chiến dịch quá dài làm loãng đà tài trợ |
-| `reward_count` — số gói tri ân | +0.7140 | Có gói tri ân giúp tăng chuyển đổi |
-| `description_length` — độ dài mô tả | +0.2456 | Mô tả kỹ cho thấy mức độ chuẩn bị |
-| `category_rate` — tỷ lệ thành công danh mục | +0.3298 | Danh mục có lịch sử tốt hơn thì dễ thành công hơn |
-| `owner_trust` — điểm tín nhiệm chủ dự án | +0.2495 | Tổng hợp từ bằng chứng đã xác thực: email/KYC, thâm niên, tài trợ, chiến dịch hoàn thành, cập nhật tiến độ |
+| `log_goal` — log mục tiêu | −0.2865 | Mục tiêu càng lớn càng khó đạt |
+| `duration_days` — thời lượng | −0.3531 | Chiến dịch quá dài làm loãng đà tài trợ |
+| `reward_count` — số gói tri ân | +0.7147 | Có gói tri ân giúp tăng chuyển đổi |
+| `description_length` — độ dài mô tả | +0.2374 | Mô tả kỹ cho thấy mức độ chuẩn bị |
+| `category_rate` — tỷ lệ thành công danh mục | +0.3496 | Danh mục có lịch sử tốt hơn thì dễ thành công hơn |
+| `owner_trust` — điểm tín nhiệm chủ dự án | +0.3447 | Tổng hợp từ bằng chứng đã xác thực: email/KYC, thâm niên, tài trợ, chiến dịch hoàn thành, cập nhật tiến độ |
 
 Khi dự đoán, hệ thống lưu vào `ai_predictions`: xác suất, nhãn, độ tin cậy, **đóng góp của từng tín hiệu theo điểm phần trăm**, snapshot giá trị đầu vào và metrics của mô hình. Frontend hiển thị top tín hiệu tác động mạnh nhất kèm giải thích, không chỉ một con số phần trăm.
 
@@ -206,7 +206,7 @@ Tài khoản quản trị production dùng tài khoản thật đã được gi�
 - Đăng ký tài khoản thật, xác thực email, quên/đặt lại mật khẩu qua email.
 - Trang chủ, khám phá, tìm kiếm/lọc/sắp xếp dự án.
 - Xem chi tiết, cập nhật, bình luận & trả lời, theo dõi, báo cáo vi phạm.
-- Tài trợ dự án, nhận gói tri ân, xem lịch sử đóng góp và trạng thái giao dịch.
+- Tài trợ dự án sau khi KYC, nhận gói tri ân, xem lịch sử đóng góp và trạng thái giao dịch.
 - Hồ sơ; KYC bằng CCCD/hộ chiếu với thông tin nhập tay và ảnh giấy tờ, chống trùng số giấy tờ và xác thực qua email; chọn sở thích, nhận gợi ý có giải thích, thông báo.
 
 **Chủ dự án / Cộng tác viên**
@@ -262,12 +262,13 @@ GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) c
 
 - Thanh toán được ghi nhận qua luồng nội bộ của hệ thống, không kết nối cổng thanh toán bên ngoài. KYC dùng ảnh CCCD/hộ chiếu do người dùng tải lên, thông tin do người dùng nhập tay, chống trùng số giấy tờ và xác thực qua email liên hệ.
 - Dữ liệu lịch sử là **dữ liệu tổng hợp có kiểm soát**, không phải dữ liệu người dùng thật. Mô hình học trên dữ liệu này nên chỉ dùng để minh hoạ quy trình, không dùng để quyết định thật.
-- Mô hình dự đoán có AUC 0.704 — tốt hơn baseline nhưng chưa đủ mạnh để thay thế đánh giá của con người. Kết quả hiển thị kèm độ tin cậy và lý do.
+- Mô hình dự đoán có AUC 0.716 — tốt hơn baseline nhưng chưa đủ mạnh để thay thế đánh giá của con người. Kết quả hiển thị kèm độ tin cậy và lý do.
 - Email xác thực / đặt lại mật khẩu dùng Brevo/Resend/SendGrid HTTP API hoặc SMTP (Nodemailer). Khi chưa cấu hình email trong `backend/.env`, nội dung được in ra console backend để test.
 - **Deploy Render free:** Render chặn outbound SMTP 25/465/587, nên đặt `BREVO_API_KEY` + `MAIL_FROM` trong Render → Environment (xem `backend/README.md`).
 - JWT lưu `localStorage`; logout xoá token phía client. Đặt lại mật khẩu sẽ tăng `token_version` và vô hiệu hoá mọi JWT cũ.
-- Các endpoint đăng ký/đăng nhập/quên mật khẩu có giới hạn tần suất theo IP và email; đăng ký báo rõ email đã tồn tại hay chưa, còn quên mật khẩu/gửi lại xác thực không tiết lộ email có tồn tại hay không. Mật khẩu tối thiểu 8 ký tự.
+- Các endpoint đăng ký/đăng nhập/quên mật khẩu có giới hạn tần suất theo IP và email; đăng ký báo rõ email đã tồn tại hay chưa, đăng nhập báo rõ email chưa có tài khoản, còn quên mật khẩu/gửi lại xác thực không tiết lộ email có tồn tại hay không. Mật khẩu tối thiểu 8 ký tự.
+- Chỉ tài khoản có KYC đã xác thực mới được tạo dự án, tài trợ dự án và chấp nhận lời mời cộng tác; các thao tác này bị chặn cả trên giao diện lẫn API.
 - Không commit `backend/.env`.
 - Nếu dùng OneDrive, nên tạm dừng sync khi `npm install` để tránh lock file.
 
-Truy vết 30 use case → màn hình → bảng dữ liệu: [`frontend/README-UC-TRACE.md`](frontend/README-UC-TRACE.md).
+Truy vết 32 use case → màn hình → bảng dữ liệu: [`frontend/README-UC-TRACE.md`](frontend/README-UC-TRACE.md).

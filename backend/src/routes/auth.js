@@ -13,6 +13,7 @@ import { isMailConfigured, sendMail } from '../services/mailer.js';
 import { appUrl, deliveryMode, devLinkEnabled, emailLayout, escapeHtml } from '../services/email.js';
 import { verifyKycToken } from '../services/kyc.js';
 import { applyTrustEvent } from '../services/trust.js';
+import { clientIp } from '../lib/ip.js';
 import { expiryFromNow, hashToken, newToken, newOtp } from '../lib/tokens.js';
 
 const router = Router();
@@ -205,10 +206,10 @@ router.post(
     let user;
     try {
       const { rows } = await query(
-        `insert into users (full_name, email, password_hash)
-         values ($1, $2, $3)
+        `insert into users (full_name, email, password_hash, signup_ip)
+         values ($1, $2, $3, $4::inet)
          returning ${USER_PUBLIC_COLUMNS}`,
-        [body.full_name, email, passwordHash],
+        [body.full_name, email, passwordHash, clientIp(req)],
       );
       user = rows[0];
     } catch (err) {
@@ -284,7 +285,12 @@ router.post(
       [body.email.toLowerCase()],
     );
     const user = rows[0];
-    if (!user) throw new ApiError(401, 'Email hoặc mật khẩu không đúng.');
+    if (!user) {
+      throw new ApiError(401, 'Email này chưa có tài khoản. Vui lòng đăng ký.', {
+        code: 'EMAIL_NOT_FOUND',
+        email: body.email.toLowerCase(),
+      });
+    }
 
     const ok = await bcrypt.compare(body.password, user.password_hash);
     if (!ok) throw new ApiError(401, 'Email hoặc mật khẩu không đúng.');
@@ -299,6 +305,8 @@ router.post(
         email: user.email,
       });
     }
+
+    await query('update users set last_login_ip = $1::inet where id = $2', [clientIp(req), user.id]);
 
     res.json({ token: signToken(user.id, user.token_version), user: mapUser(user) });
   }),

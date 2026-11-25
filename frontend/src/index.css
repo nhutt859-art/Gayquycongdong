@@ -11,3 +11,41 @@ body { @apply bg-slate-50 text-slate-800; font-family: 'Be Vietnam Pro', Inter, 
 .input-error { @apply border-red-400 focus:border-red-500 focus:ring-red-500; }
 .badge { @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold; }
 .link { @apply text-emerald-700 hover:underline; }
+
+/* ---------- CKEditor 5 ---------- */
+.rich-editor .ck.ck-editor {
+  @apply rounded-xl border border-slate-300;
+}
+.rich-editor .ck.ck-editor__top .ck-sticky-panel .ck-toolbar {
+  @apply rounded-t-xl border-0 border-b border-slate-200 bg-slate-50;
+}
+.rich-editor .ck.ck-editor__main > .ck-editor__editable {
+  min-height: var(--rich-editor-min-height, 220px);
+  @apply rounded-b-xl border-0 bg-white px-4 py-3 text-sm text-slate-800;
+}
+.rich-editor .ck.ck-editor__main > .ck-editor__editable.ck-focused {
+  @apply border-0 shadow-none ring-2 ring-emerald-500;
+}
+.rich-editor .ck.ck-editor__main > .ck-editor__editable p {
+  @apply my-1;
+}
+
+/* ---------- Nội dung rich text đã lọc ---------- */
+.rich-text { @apply text-sm leading-relaxed text-slate-700; }
+.rich-text > * + * { @apply mt-2; }
+.rich-text p { @apply my-1; }
+.rich-text h2 { @apply mt-4 text-lg font-bold text-slate-800; }
+.rich-text h3, .rich-text h4 { @apply mt-3 text-base font-bold text-slate-800; }
+.rich-text strong, .rich-text b { @apply font-semibold text-slate-900; }
+.rich-text ul { @apply my-2 list-disc space-y-1 pl-5; }
+.rich-text ol { @apply my-2 list-decimal space-y-1 pl-5; }
+.rich-text blockquote { @apply my-2 border-l-4 border-emerald-200 bg-emerald-50/50 py-1 pl-3 italic text-slate-600; }
+.rich-text a { @apply text-emerald-700 underline; }
+.rich-text img { @apply my-2 h-auto max-w-full rounded-xl border border-slate-200; }
+.rich-text figure { @apply my-2; }
+.rich-text figure.media, .rich-text iframe { @apply my-2 w-full; }
+.rich-text iframe { @apply aspect-video rounded-xl border border-slate-200; }
+.rich-text hr { @apply my-4 border-slate-200; }
+.rich-text pre { @apply overflow-x-auto rounded-xl bg-slate-900 p-3 text-xs text-slate-100; }
+.rich-text code { @apply rounded bg-slate-100 px-1 py-0.5 text-xs; }
+.rich-text pre code { @apply bg-transparent p-0; }

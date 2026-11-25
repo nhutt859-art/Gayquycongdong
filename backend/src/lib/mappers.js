@@ -62,14 +62,26 @@ export function mapUser(row) {
 export function mapProject(row) {
   if (!row) return null;
   const goal = Number(row.goal_amount);
-  const current = Number(row.current_amount);
+  const current = Number(row.current_amount ?? row.committed_amount ?? 0);
+  const committed = Number(row.committed_amount ?? current);
+  const paid = Number(row.paid_amount ?? 0);
+  const thresholdPercent = Number(row.success_threshold_percent || 150);
+  const successTarget = Math.round(goal * thresholdPercent / 100);
   return {
     ...row,
     goal_amount: goal,
     current_amount: current,
+    committed_amount: committed,
+    paid_amount: paid,
+    success_threshold_percent: thresholdPercent,
+    success_target_amount: successTarget,
     ai_success_score: Number(row.ai_success_score),
     fraud_risk_score: Number(row.fraud_risk_score),
-    progress: goal > 0 ? Math.min(100, Math.round((current / goal) * 100)) : 0,
+    progress: goal > 0 ? Math.min(100, Math.round((committed / goal) * 100)) : 0,
+    success_progress:
+      successTarget > 0 ? Math.min(100, Math.round((committed / successTarget) * 100)) : 0,
+    payment_progress: committed > 0 ? Math.min(100, Math.round((paid / committed) * 100)) : 0,
+    is_success_reached: successTarget > 0 && committed >= successTarget,
     reward_count: row.reward_count !== undefined ? Number(row.reward_count) : undefined,
     is_following: row.is_following ?? false,
     can_manage: row.can_manage ?? false,

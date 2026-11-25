@@ -2,6 +2,7 @@ export const statusVi = {
   draft: 'Bản nháp',
   pending_review: 'Chờ duyệt',
   active: 'Đang gây quỹ',
+  payment_collection: 'Đang nhận tiền',
   successful: 'Thành công',
   awaiting_disbursement: 'Chờ giải ngân',
   disbursed: 'Đã giải ngân',
@@ -12,9 +13,13 @@ export const statusVi = {
 };
 
 export const pledgeStatusVi = {
-  pending: 'Chờ thanh toán',
+  pending: 'Chờ xác nhận',
+  committed: 'Đã cam kết',
+  payment_due: 'Chờ thanh toán',
   paid: 'Đã thanh toán',
+  defaulted: 'Quá hạn thanh toán',
   refunded: 'Đã hoàn tiền',
+  canceled: 'Đã hủy',
   failed: 'Thất bại',
 };
 
@@ -61,6 +66,24 @@ export const kycVi = {
 export function vnd(value) {
   const n = Number(value || 0);
   return `${n.toLocaleString('vi-VN')}đ`;
+}
+
+/** Bỏ thẻ HTML để hiển thị nội dung CKEditor trên React Native. */
+export function stripHtml(value) {
+  if (!value) return '';
+  return String(value)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function compactMoney(value) {
@@ -116,7 +139,8 @@ export function percent(project) {
   if (!project) return 0;
   if (typeof project.progress === 'number') return project.progress;
   const goal = Number(project.goal_amount || 0);
-  return goal > 0 ? Math.min(100, Math.round((Number(project.current_amount || 0) / goal) * 100)) : 0;
+  const current = Number(project.committed_amount ?? project.current_amount ?? 0);
+  return goal > 0 ? Math.min(100, Math.round((current / goal) * 100)) : 0;
 }
 
 export function todayISO() {

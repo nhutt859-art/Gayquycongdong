@@ -14,8 +14,9 @@ import {
   Spinner,
   StatusBadge,
 } from '../components/ui';
-import { daysLeft, disbursementStatusVi, formatDate, formatDateTime, percent, timeAgo, vnd } from '../lib/format';
+import { daysLeft, disbursementStatusVi, formatDate, formatDateTime, percent, pledgeStatusVi, timeAgo, vnd } from '../lib/format';
 import { parseImageList } from '../lib/images';
+import { RichText } from '../components/RichText';
 
 const TABS = [
   ['capnhat', 'Câu chuyện & cập nhật'],
@@ -197,19 +198,22 @@ export default function ProjectDetail() {
 
   const isOwner = project.my_role === 'owner';
   const canDonate = project.can_pledge;
+  const myPledge = project.my_pledge;
   const ended = daysLeft(project.end_date) === 'Đã kết thúc';
   const collaborators = (project.collaborators || []).filter((c) => c.accepted_at);
   const donateTarget = `/tai-tro/${project.id}`;
 
   let donateMessage = '';
-  if (!currentUser) donateMessage = 'Đăng nhập để tài trợ dự án.';
+  if (!currentUser) donateMessage = 'Đăng nhập để cam kết tài trợ dự án.';
   else if (project.owner_id === currentUser.id) donateMessage = 'Bạn không thể tài trợ chính dự án của mình.';
   else if (currentUser.role === 'admin') donateMessage = 'Quản trị viên không thực hiện tài trợ.';
-  else if (project.status === 'suspended') donateMessage = 'Dự án đang tạm ngưng do chủ dự án bị khóa tài khoản.';
-  else if (project.status === 'successful') donateMessage = 'Dự án đã đạt mục tiêu và ngừng nhận tài trợ.';
-  else if (project.status === 'awaiting_disbursement') donateMessage = 'Dự án đã đạt mục tiêu, đang chờ giải ngân và không nhận tài trợ mới.';
-  else if (project.status === 'disbursed') donateMessage = 'Dự án đã được giải ngân và không nhận tài trợ mới.';
-  else if (project.status === 'in_progress') donateMessage = 'Dự án đang triển khai và không nhận tài trợ mới.';
+  else if (myPledge) {
+    donateMessage = `Bạn đã cam kết ${vnd(myPledge.amount)} cho dự án này (${pledgeStatusVi[myPledge.status] || myPledge.status}).`;
+  } else if (project.status === 'suspended') donateMessage = 'Dự án đang tạm ngưng do chủ dự án bị khóa tài khoản.';
+  else if (project.status === 'payment_collection') donateMessage = 'Dự án đã thành công và đang nhận tiền, không nhận cam kết mới.';
+  else if (project.status === 'successful' || project.status === 'awaiting_disbursement') donateMessage = 'Dự án đã thành công và không nhận cam kết mới.';
+  else if (project.status === 'disbursed') donateMessage = 'Dự án đã được giải ngân và không nhận cam kết mới.';
+  else if (project.status === 'in_progress') donateMessage = 'Dự án đang triển khai và không nhận cam kết mới.';
   else if (project.status !== 'active') donateMessage = 'Dự án không ở trạng thái đang gây quỹ.';
   else if (ended) donateMessage = 'Chiến dịch đã hết hạn.';
 
@@ -225,6 +229,51 @@ export default function ProjectDetail() {
         <div className="rounded-xl border border-orange-300 bg-orange-50 p-3 text-sm text-orange-800">
           ⏸ Dự án đang <b>tạm ngưng</b> vì chủ dự án bị khóa tài khoản. Các thao tác quản lý, cập nhật tiến độ và
           nhận tài trợ mới đang tạm dừng cho đến khi tài khoản chủ dự án được mở khóa.
+        </div>
+      )}
+      {myPledge?.status === 'payment_due' && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+          <div className="flex flex-wrap items-center gap-4">
+            {myPledge.qr_url && (
+              <img
+                src={myPledge.qr_url}
+                alt="Mã QR thanh toán cam kết"
+                className="h-28 w-28 rounded-xl border border-amber-200 bg-white p-1"
+                loading="lazy"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <h2 className="font-bold text-amber-900">Dự án đã thành công — cam kết của bạn đến hạn thanh toán</h2>
+              <p className="mt-1 text-sm text-amber-800">
+                Số tiền <b>{vnd(myPledge.amount)}</b>
+                {myPledge.payment_due_at || project.payment?.deadline ? (
+                  <> · Hạn thanh toán <b>{formatDate(myPledge.payment_due_at || project.payment?.deadline)}</b></>
+                ) : null}
+              </p>
+              <p className="mt-1 text-xs text-amber-700">
+                Hệ thống đã gửi email kèm mã QR. Quá hạn thanh toán, bạn bị trừ 10 điểm tín nhiệm; nếu điểm dưới 50,
+                tài khoản sẽ bị khóa.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {myPledge.payment_url && (
+                  <a href={myPledge.payment_url} className="btn-primary text-sm">Thanh toán qua VNPay</a>
+                )}
+                <Link to="/ca-nhan" className="btn-ghost text-sm">Xem lịch sử tài trợ</Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {myPledge?.status === 'paid' && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+          ✓ Cảm ơn bạn! Cam kết <b>{vnd(myPledge.amount)}</b> cho dự án đã được thanh toán thành công.
+        </div>
+      )}
+      {project.status === 'payment_collection' && myPledge?.status !== 'payment_due' && myPledge?.status !== 'paid' && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-800">
+          Dự án đã thành công và đang trong thời gian nhận tiền. Hạn thanh toán:{' '}
+          <b>{formatDate(project.payment?.deadline)}</b> · Đã thanh toán {vnd(project.payment?.paid_amount)} /{' '}
+          {vnd(project.payment?.committed_amount)}.
         </div>
       )}
       <div className="grid gap-4 md:grid-cols-3">
@@ -244,20 +293,20 @@ export default function ProjectDetail() {
               <Progress project={project} />
               <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
                 <div className="rounded-xl bg-slate-50 p-2">
-                  <div className="text-xs text-slate-500">Đã huy động</div>
-                  <b>{vnd(project.current_amount)}</b>
+                  <div className="text-xs text-slate-500">Đã cam kết</div>
+                  <b>{vnd(project.committed_amount ?? project.current_amount)}</b>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2">
-                  <div className="text-xs text-slate-500">Mục tiêu</div>
-                  <b>{vnd(project.goal_amount)}</b>
+                  <div className="text-xs text-slate-500">Đã thanh toán</div>
+                  <b className="text-emerald-700">{vnd(project.paid_amount)}</b>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-2">
+                  <div className="text-xs text-slate-500">Ngưỡng thành công</div>
+                  <b>{vnd(project.success_target_amount)}</b>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2">
                   <div className="text-xs text-slate-500">Nhà tài trợ</div>
                   <b>{project.backer_count}</b>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-2">
-                  <div className="text-xs text-slate-500">Theo dõi</div>
-                  <b>{project.follower_count}</b>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -313,7 +362,7 @@ export default function ProjectDetail() {
               <div className="space-y-4">
                 <div>
                   <h2 className="font-bold">Về chiến dịch</h2>
-                  <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-600">{project.description}</p>
+                  <RichText html={project.description} className="mt-1" />
                   <div className="mt-2 text-xs text-slate-400">
                     Bắt đầu {formatDate(project.start_date)} · Kết thúc {formatDate(project.end_date)}
                   </div>
@@ -327,7 +376,7 @@ export default function ProjectDetail() {
                       return (
                         <div key={u.id} className="rounded-xl border border-slate-200 p-3">
                           <b>{u.title}</b>
-                          <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{u.content}</p>
+                          <RichText html={u.content} className="mt-1" />
                           {images.length > 0 && (
                             <div className="mt-2 grid gap-2 sm:grid-cols-2">
                               {images.map((src, index) => (
@@ -438,32 +487,58 @@ export default function ProjectDetail() {
               <span className="text-2xl font-bold text-emerald-700">{percent(project)}%</span>
               <span className="text-xs text-slate-500">{daysLeft(project.end_date)}</span>
             </div>
-            <Progress project={project} compact />
+            <Progress project={project} />
             <div className="grid grid-cols-2 gap-2 text-sm">
-              <div className="rounded-xl bg-slate-50 p-2">
-                <div className="text-xs text-slate-500">Đã nhận</div>
-                <b>{vnd(project.current_amount)}</b>
-              </div>
               <div className="rounded-xl bg-slate-50 p-2">
                 <div className="text-xs text-slate-500">Mục tiêu</div>
                 <b>{vnd(project.goal_amount)}</b>
               </div>
+              <div className="rounded-xl bg-slate-50 p-2">
+                <div className="text-xs text-slate-500">Đã cam kết</div>
+                <b>{vnd(project.committed_amount ?? project.current_amount)}</b>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-2">
+                <div className="text-xs text-slate-500">Đã thanh toán</div>
+                <b className="text-emerald-700">{vnd(project.paid_amount)}</b>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-2">
+                <div className="text-xs text-slate-500">Ngưỡng 150%</div>
+                <b>{vnd(project.success_target_amount)}</b>
+              </div>
             </div>
             {canDonate ? (
-              <Link to={donateTarget} className="btn-primary block w-full text-center">Tài trợ dự án</Link>
+              <Link to={donateTarget} className="btn-primary block w-full text-center">Cam kết tài trợ</Link>
             ) : (
               <div className="space-y-2">
-                <button className="btn-primary w-full cursor-not-allowed opacity-50" disabled>Tài trợ dự án</button>
+                <button className="btn-primary w-full cursor-not-allowed opacity-50" disabled>Cam kết tài trợ</button>
                 <div className="text-xs text-amber-700">{donateMessage}</div>
               </div>
             )}
-            {project.my_pledge_total > 0 && (
-              <div className="rounded-xl bg-emerald-50 p-2 text-xs text-emerald-700">
-                Bạn đã tài trợ {vnd(project.my_pledge_total)} cho dự án này.
+            {myPledge && (
+              <div className="space-y-1 rounded-xl bg-slate-50 p-2 text-xs text-slate-600">
+                <div className="flex items-center justify-between gap-2">
+                  <span>Cam kết của bạn</span>
+                  <span className={`badge ${myPledge.status === 'paid' ? 'bg-emerald-100 text-emerald-700' : myPledge.status === 'payment_due' ? 'bg-amber-100 text-amber-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                    {pledgeStatusVi[myPledge.status] || myPledge.status}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Số tiền</span>
+                  <b>{vnd(myPledge.amount)}</b>
+                </div>
+                {myPledge.status === 'payment_due' && myPledge.payment_url && (
+                  <a href={myPledge.payment_url} className="btn-primary mt-1 block text-center text-xs">Thanh toán ngay</a>
+                )}
+                {myPledge.status === 'committed' && (
+                  <p className="text-[11px] text-slate-500">
+                    Bạn chưa cần thanh toán. Hệ thống sẽ thông báo khi dự án đạt ngưỡng thành công.
+                  </p>
+                )}
               </div>
             )}
             <div className="text-xs text-slate-500">
-              Khoản tài trợ được xác nhận và cập nhật ngay vào tiến độ dự án. Hệ thống tự động kiểm tra rủi ro giao dịch.
+              Cam kết <b>chưa trừ tiền</b>. Bạn chỉ thanh toán khi dự án đạt <b>150% mục tiêu</b> vào cuối thời gian
+              gây quỹ và nhận được email kèm mã QR trong 5 ngày.
             </div>
           </div>
 

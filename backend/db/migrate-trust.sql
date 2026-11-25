@@ -32,11 +32,12 @@ BEGIN
   END IF;
 END $$;
 
--- Sự kiện legacy có thể chênh lệch lớn khi bảo toàn điểm cũ.
+-- Dọn sự kiện tín nhiệm cũ (category = 'legacy') và siết lại biên độ điểm theo mô hình hiện tại.
+DELETE FROM trust_events WHERE category = 'legacy';
 ALTER TABLE trust_events DROP CONSTRAINT IF EXISTS trust_events_delta_check;
 ALTER TABLE trust_events
   ADD CONSTRAINT trust_events_delta_check
-  CHECK (delta BETWEEN -100 AND 100 AND delta <> 0);
+  CHECK (delta BETWEEN -50 AND 50 AND delta <> 0);
 
 CREATE INDEX IF NOT EXISTS trust_events_user_idx   ON trust_events (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS trust_events_reason_idx ON trust_events (reason);

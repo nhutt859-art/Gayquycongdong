@@ -1,4 +1,4 @@
-# Truy vết 30 use case → màn hình → API → bảng DB
+# Truy vết 32 use case → màn hình → API → bảng DB
 
 Ứng dụng demo **Gây Quỹ Cộng Đồng + AI** dùng React + Express + PostgreSQL thật (Neon hoặc local). Không còn mock data, không còn nút đổi vai — mỗi phiên đăng nhập là một JWT ứng với đúng user trong bảng `users`.
 
@@ -30,15 +30,15 @@ Mật khẩu chung cho tài khoản thử nghiệm: `12345678`. Chi tiết cấu
 | UC02 Đăng nhập/Đăng xuất | `/dang-nhap`; đăng xuất ở header | `POST /auth/login`; client xoá JWT | users |
 | UC03 Hồ sơ & sở thích | `/ca-nhan`, `/chon-so-thich` | `GET/PATCH /me`, `PUT /me/interests` | users, user_interests |
 | UC04 KYC | `/ca-nhan` (nút xác thực); admin xem trạng thái ở `/admin/nguoi-dung` | `POST /me/kyc` | users.kyc_status |
-| UC05 Tạo dự án | `/tao-du-an` (wizard 3 bước) | `POST /projects` | projects, rewards |
+| UC05 Tạo dự án | `/tao-du-an` (wizard 3 bước, yêu cầu KYC) | `POST /projects` | projects, rewards |
 | UC06 Mời cộng tác viên | `/quan-ly/:id` tab Cộng tác viên | `POST /projects/:id/collaborators` | project_collaborators |
-| UC07 Chấp nhận/từ chối lời mời | `/du-an-cua-toi` (khối lời mời) | `POST /me/invitations/:projectId/accept`, `.../decline` | project_collaborators.accepted_at |
+| UC07 Chấp nhận/từ chối lời mời | `/du-an-cua-toi` (khối lời mời, chấp nhận yêu cầu KYC) | `POST /me/invitations/:projectId/accept`, `.../decline` | project_collaborators.accepted_at |
 | UC08 Sửa/cập nhật tiến độ | `/quan-ly/:id` tab Thông tin, Bản tin | `PATCH /projects/:id`, `POST /projects/:id/updates` | projects, project_updates |
 | UC09 Duyệt/từ chối dự án | `/admin/duyet-du-an` | `POST /admin/projects/:id/approve`, `.../reject` | projects.status, projects.reject_reason |
 | UC10 Xem danh sách & chi tiết | `/`, `/kham-pha`, `/du-an/:id` | `GET /projects`, `GET /projects/:id` | projects, categories, rewards |
 | UC11 Tìm kiếm & lọc | `/kham-pha` | `GET /projects?q=&category=&status=&sort=` | projects, categories |
 | UC12 Đóng chiến dịch | `/quan-ly/:id` (nút Dừng/Đóng) | `POST /projects/:id/close` | projects.status |
-| UC13 Tài trợ | `/du-an/:id` → `/tai-tro/:id` | `POST /projects/:id/pledges` | pledges, projects.current_amount |
+| UC13 Tài trợ | `/du-an/:id` → `/tai-tro/:id` (yêu cầu KYC) | `POST /projects/:id/pledges` | pledges, projects.current_amount |
 | UC14 Tài trợ dự án | `/tai-tro/:id` bước 2 | `POST /projects/:id/pledges` | transactions |
 | UC15 Lịch sử đóng góp | `/ca-nhan` | `GET /me/pledges`, `GET /me/transactions` | pledges, transactions |
 | UC16 Hoàn tiền all-or-nothing | `/ca-nhan` (badge hoàn tiền); `/admin/duyet-du-an` (admin hoàn tiền) | `POST /admin/projects/:id/refund` | pledges.status=refunded, transactions |
@@ -56,6 +56,8 @@ Mật khẩu chung cho tài khoản thử nghiệm: `12345678`. Chi tiết cấu
 | UC28 Quản lý danh mục | `/admin/danh-muc` | `GET/POST/PATCH/DELETE /admin/categories` | categories |
 | UC29 Quản lý người dùng | `/admin/nguoi-dung` (khóa/mở) | `PATCH /admin/users/:id/status` | users.status |
 | UC30 Thống kê tổng quan | `/admin` | `GET /admin/stats` | aggregate từ projects, pledges, users |
+| UC31 Xem điểm tín nhiệm | `/ca-nhan` (khối Tin cậy); mobile `Profile` | `GET /me/trust` | trust_events, users.trust_score |
+| UC32 Quản lý điểm tín nhiệm | `/admin/nguoi-dung` (lịch sử, điều chỉnh); `/admin/gian-lan` (xử lý báo cáo) | `GET/POST /admin/users/:id/trust`, `PATCH /admin/reports/:id` | trust_events, reports, users.trust_score |
 
 ## Ghi chú
 

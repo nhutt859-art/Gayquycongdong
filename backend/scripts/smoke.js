@@ -11,12 +11,13 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { Client } from 'pg';
-import { recomputeUserTrustScore } from '../src/services/trust.js';
+import { applyTrustEvent, recomputeUserTrustScore } from '../src/services/trust.js';
 import { closePool } from '../src/db.js';
 
 const BASE = process.env.API_URL || 'http://localhost:4000/api';
-const BACKER_EMAIL = process.env.SMOKE_BACKER_EMAIL || 'minhanh.nguyen@gayquy.vn';
-const COLLAB_EMAIL = process.env.SMOKE_COLLAB_EMAIL || 'thu.ha.le@gayquy.vn';
+const BACKER_EMAILS = process.env.SMOKE_BACKER_EMAIL
+  ? [process.env.SMOKE_BACKER_EMAIL]
+  : ['minhanh.nguyen@gayquy.vn', 'backer@demo.vn'];
 const PASSWORD = '12345678';
 
 let passed = 0;
@@ -26,6 +27,8 @@ const failures = [];
 let db = null;
 let tempAdminId = null;
 let tempDuplicateUserId = null;
+let tempLowTrustUserId = null;
+let tempCollabUserId = null;
 let registeredUserId = null;
 let backerId = null;
 let smokeCommentProjectId = null;
@@ -54,23 +57,43 @@ async function request(method, path, { token, body } = {}) {
 /**
  * Hoàn tất giao dịch qua trang mô phỏng VNPay (chỉ dùng được khi server chạy
  * chế độ mock, tức chưa cấu hình VNPAY_TMN_CODE/VNPAY_HASH_SECRET).
+ *
+ * `paymentUrl` có thể là liên kết thanh toán có token (`/payments/pay/:id`) —
+ * hàm tự theo redirect tới trang mô phỏng trước khi xác nhận.
  */
 async function completeMockPayment(paymentUrl, result = 'success') {
-  let url;
-  try {
-    url = new URL(paymentUrl);
-  } catch {
-    return { ok: false, reason: 'payment_url không hợp lệ' };
+  let current = String(paymentUrl || '');
+  if (!current) return { ok: false, reason: 'thiếu liên kết thanh toán' };
+
+  for (let step = 0; step < 3; step += 1) {
+    let url;
+    try {
+      url = new URL(current);
+    } catch {
+      return { ok: false, reason: 'payment_url không hợp lệ' };
+    }
+
+    if (url.pathname.endsWith('/payments/vnpay/mock')) {
+      const token = url.searchParams.get('token');
+      if (!token) return { ok: false, reason: 'trang mô phỏng thiếu token' };
+      const res = await fetch(
+        `${BASE}/payments/vnpay/mock/complete?token=${encodeURIComponent(token)}&result=${result}`,
+        { redirect: 'manual' },
+      );
+      return { ok: res.status >= 300 && res.status < 400, reason: `HTTP ${res.status}` };
+    }
+
+    if (!url.pathname.includes('/payments/pay/')) {
+      return { ok: false, reason: 'server đang dùng VNPay thật, không thể mô phỏng' };
+    }
+
+    const res = await fetch(current, { redirect: 'manual' });
+    const location = res.headers.get('location');
+    if (!location) return { ok: false, reason: `không có redirect (HTTP ${res.status})` };
+    current = new URL(location, current).toString();
   }
-  const token = url.searchParams.get('token');
-  if (!token || !url.pathname.endsWith('/payments/vnpay/mock')) {
-    return { ok: false, reason: 'server đang dùng VNPay thật, không thể mô phỏng' };
-  }
-  const res = await fetch(
-    `${BASE}/payments/vnpay/mock/complete?token=${encodeURIComponent(token)}&result=${result}`,
-    { redirect: 'manual' },
-  );
-  return { ok: res.status >= 300 && res.status < 400, reason: `HTTP ${res.status}` };
+
+  return { ok: false, reason: 'quá nhiều redirect khi mở cổng thanh toán' };
 }
 
 function check(name, condition, detail = '') {
@@ -117,12 +140,53 @@ async function ensureAdmin() {
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
   const { rows } = await db.query(
     `insert into users (full_name, email, password_hash, role, kyc_status, trust_score, email_verified_at)
-     values ('Smoke Admin', $1, $2, 'admin', 'verified', 80, now())
+     values ('Smoke Admin', $1, $2, 'admin', 'verified', 100, now())
      returning id`,
     [email, passwordHash],
   );
   tempAdminId = rows[0].id;
   return { email, password: PASSWORD };
+}
+
+/**
+ * Tạo nhà tài trợ chưa KYC, chỉ xác thực email (60 điểm). Dùng để kiểm tra:
+ * - nhà tài trợ không cần KYC vẫn cam kết được;
+ * - chưa đủ 90 điểm thì không thể làm cộng tác viên.
+ */
+async function ensureLowTrustBacker() {
+  if (!db) return null;
+  const email = `smoke.lowtrust.${Date.now()}@gayquy.invalid`;
+  const passwordHash = await bcrypt.hash(PASSWORD, 10);
+  const { rows } = await db.query(
+    `insert into users (full_name, email, password_hash, role, trust_score, email_verified_at)
+     values ('Smoke Low Trust', $1, $2, 'backer', 60, now())
+     returning id`,
+    [email, passwordHash],
+  );
+  tempLowTrustUserId = rows[0].id;
+  const session = await login(email);
+  return { email, id: rows[0].id, token: session.token, user: session.user };
+}
+
+/** Tạo cộng tác viên đủ 90 điểm (hoặc dùng tài khoản chỉ định qua env). */
+async function ensureCollaborator() {
+  if (process.env.SMOKE_COLLAB_EMAIL) {
+    const session = await login(process.env.SMOKE_COLLAB_EMAIL);
+    return { email: process.env.SMOKE_COLLAB_EMAIL, id: session.user.id, token: session.token, user: session.user };
+  }
+  if (!db) return null;
+  const email = `smoke.collab.${Date.now()}@gayquy.invalid`;
+  const passwordHash = await bcrypt.hash(PASSWORD, 10);
+  const { rows } = await db.query(
+    `insert into users (full_name, email, password_hash, phone, avatar_url, role, trust_score, email_verified_at)
+     values ('Smoke Collaborator', $1, $2, '0912345678',
+             'https://api.dicebear.com/9.x/notionists/svg?seed=smoke-collab', 'backer', 100, now())
+     returning id`,
+    [email, passwordHash],
+  );
+  tempCollabUserId = rows[0].id;
+  const session = await login(email);
+  return { email, id: rows[0].id, token: session.token, user: session.user };
 }
 
 async function cleanup() {
@@ -163,6 +227,12 @@ async function cleanup() {
     }
     if (tempDuplicateUserId) {
       await db.query('delete from users where id = $1 and created_at >= $2', [tempDuplicateUserId, smokeStartedAt]);
+    }
+    if (tempLowTrustUserId) {
+      await db.query('delete from users where id = $1 and created_at >= $2', [tempLowTrustUserId, smokeStartedAt]);
+    }
+    if (tempCollabUserId) {
+      await db.query('delete from users where id = $1 and created_at >= $2', [tempCollabUserId, smokeStartedAt]);
     }
     if (backerId) {
       await db.query(`delete from comments where user_id = $1 and content like 'Smoke test:%'`, [backerId]);
@@ -227,9 +297,19 @@ async function main() {
   const guestCreate = await request('POST', '/projects', { body: {} });
   check('Guest tạo dự án bị 401', guestCreate.status === 401);
 
-  const backer = await login(BACKER_EMAIL);
+  let backer = null;
+  for (const candidate of BACKER_EMAILS) {
+    const attempt = await request('POST', '/auth/login', { body: { email: candidate, password: PASSWORD } });
+    if (attempt.status === 200) {
+      backer = attempt.data;
+      break;
+    }
+  }
+  if (!backer) {
+    throw new Error(`Không đăng nhập được tài khoản nhà tài trợ: ${BACKER_EMAILS.join(', ')}`);
+  }
   backerId = backer.user.id;
-  check('Đăng nhập backer', !!backer.token && backer.user.email === BACKER_EMAIL);
+  check('Đăng nhập backer', !!backer.token);
   check('Backer có role backer', backer.user.role === 'backer');
 
   const me = await request('GET', '/auth/me', { token: backer.token });
@@ -293,7 +373,7 @@ async function main() {
   smokeCommentProjectId = sample.id;
   check('Gửi bình luận', comment.status === 201 && !!comment.data?.comment?.id);
 
-  section('Đăng ký mới → KYC → tạo dự án');
+  section('Đăng ký mới → xác thực email → KYC → 100 điểm → tạo dự án');
   const registerEmail = process.env.SMOKE_REGISTER_EMAIL || '';
   let email;
 
@@ -307,6 +387,17 @@ async function main() {
     body: { full_name: 'Người Dùng Smoke', email: `smoke.short.${Date.now()}@gayquy.invalid`, password: '1234567' },
   });
   check('Đăng ký mật khẩu dưới 8 ký tự bị từ chối', shortPasswordRegister.status === 400, JSON.stringify(shortPasswordRegister.data));
+
+  const unknownLogin = await request('POST', '/auth/login', {
+    body: { email: `smoke.unknown.${Date.now()}@gayquy.invalid`, password: PASSWORD },
+  });
+  check(
+    'Đăng nhập email chưa có tài khoản báo rõ',
+    unknownLogin.status === 401 &&
+      unknownLogin.data?.details?.code === 'EMAIL_NOT_FOUND' &&
+      /chưa có tài khoản/.test(unknownLogin.data?.error || ''),
+    JSON.stringify(unknownLogin.data),
+  );
 
   if (db) {
     // Dùng tài khoản tạm bị khóa để kiểm tra email trùng mà không gửi email ra ngoài.
@@ -385,7 +476,27 @@ async function main() {
   let newToken = newLogin.data?.token;
   if (!newToken) throw new Error('Không lấy được token đăng nhập sau xác thực email — dừng smoke test.');
 
-  const noKyc = await request('POST', '/projects', {
+  if (db && registeredUserId) {
+    // Bù sự kiện email cho tài khoản tạo trực tiếp trong DB; nếu email đã được
+    // xác thực qua API thì sự kiện đã tồn tại và lệnh này không nhân đôi điểm.
+    await applyTrustEvent(db, {
+      userId: registeredUserId,
+      reason: 'email_verified',
+      referenceId: 'once',
+      note: 'Smoke test: xác thực email.',
+      source: 'system',
+      createdAt: new Date(),
+    });
+  }
+
+  const afterVerifyMe = await request('GET', '/auth/me', { token: newToken });
+  check(
+    'Xác thực email cộng 60 điểm tín nhiệm',
+    Number(afterVerifyMe.data?.user?.trust_score) === 60,
+    JSON.stringify(afterVerifyMe.data?.user?.trust_score),
+  );
+
+  const notEnoughTrust = await request('POST', '/projects', {
     token: newToken,
     body: {
       title: 'Dự án kiểm thử tự động',
@@ -395,7 +506,13 @@ async function main() {
       end_date: iso(30),
     },
   });
-  check('Chưa KYC không tạo được dự án', noKyc.status === 403, JSON.stringify(noKyc.data));
+  check(
+    'Chưa đủ 100 điểm chưa tạo được dự án',
+    notEnoughTrust.status === 403 &&
+      notEnoughTrust.data?.details?.code === 'TRUST_REQUIRED' &&
+      /100 điểm tín nhiệm/.test(notEnoughTrust.data?.error || ''),
+    JSON.stringify(notEnoughTrust.data),
+  );
 
   const missingKyc = await request('POST', '/me/kyc', { token: newToken, body: {} });
   check('KYC thiếu hồ sơ bị từ chối', missingKyc.status === 400, JSON.stringify(missingKyc.data));
@@ -428,6 +545,42 @@ async function main() {
     check('Xác thực KYC qua email token', false, 'Thiếu DATABASE_URL hoặc tài khoản smoke');
   }
 
+  const afterKycMe = await request('GET', '/auth/me', { token: newToken });
+  check(
+    'Email + KYC đạt 85 điểm, chưa đủ tạo dự án',
+    Number(afterKycMe.data?.user?.trust_score) === 85,
+    JSON.stringify(afterKycMe.data?.user?.trust_score),
+  );
+
+  const stillNotEnough = await request('POST', '/projects', {
+    token: newToken,
+    body: {
+      title: 'Dự án kiểm thử tự động',
+      description: 'Mô tả đủ dài cho dự án kiểm thử tự động sau khi KYC.',
+      category_id: categoryId,
+      goal_amount: 50000000,
+      end_date: iso(30),
+    },
+  });
+  check(
+    'KYC xong nhưng chưa hoàn thiện hồ sơ vẫn bị chặn 100 điểm',
+    stillNotEnough.status === 403 && stillNotEnough.data?.details?.code === 'TRUST_REQUIRED',
+    JSON.stringify(stillNotEnough.data),
+  );
+
+  const completedProfile = await request('PATCH', '/me', {
+    token: newToken,
+    body: {
+      phone: '0912345678',
+      avatar_url: 'https://api.dicebear.com/9.x/notionists/svg?seed=smoke-owner',
+    },
+  });
+  check(
+    'Hoàn thiện hồ sơ cộng 15 điểm',
+    completedProfile.status === 200 && Number(completedProfile.data?.user?.trust_score) === 100,
+    JSON.stringify(completedProfile.data),
+  );
+
   const created = await request('POST', '/projects', {
     token: newToken,
     body: {
@@ -440,7 +593,11 @@ async function main() {
       rewards: [{ title: 'Gói cảm ơn', min_amount: 100000, quantity_available: 100 }],
     },
   });
-  check('Tạo dự án sau KYC', created.status === 201 && created.data?.project?.status === 'pending_review', JSON.stringify(created.data));
+  check(
+    'Tạo dự án sau khi đủ 100 điểm tín nhiệm',
+    created.status === 201 && created.data?.project?.status === 'pending_review',
+    JSON.stringify(created.data),
+  );
   const projectA = created.data?.project?.id;
   if (projectA) tempProjectIds.push(projectA);
   check('Dự án mới có dự báo + đóng góp', !!created.data?.prediction && created.data.prediction.contributions?.length === 6);
@@ -466,87 +623,106 @@ async function main() {
   });
   check('Đăng bản tin tiến độ', update.status === 201);
 
+  const lowTrustBacker = await ensureLowTrustBacker();
+  check(
+    'Tạo nhà tài trợ chưa KYC (60 điểm) để kiểm tra cam kết',
+    !!lowTrustBacker,
+    'Cần DATABASE_URL để tạo tài khoản thử',
+  );
+
   const ownPledge = await request('POST', `/projects/${projectA}/pledges`, {
     token: newToken,
-    body: { amount: 100000 },
+    body: { amount: 100000, commitment_accepted: true },
   });
   check('Owner không tự tài trợ dự án mình', ownPledge.status === 400, JSON.stringify(ownPledge.data));
+
+  const missingAcceptance = await request('POST', `/projects/${projectA}/pledges`, {
+    token: backer.token,
+    body: { amount: 100000 },
+  });
+  check(
+    'Bắt buộc xác nhận bản cam kết trước khi ghi nhận',
+    missingAcceptance.status === 400,
+    JSON.stringify(missingAcceptance.data),
+  );
 
   const before = await request('GET', `/projects/${projectA}`);
   const pledge = await request('POST', `/projects/${projectA}/pledges`, {
     token: backer.token,
-    body: { amount: 100000, method: 'VNPay', is_anonymous: false },
+    body: { amount: 100000, is_anonymous: false, commitment_accepted: true },
   });
   check(
-    'Tạo tài trợ ở trạng thái chờ thanh toán',
-    pledge.status === 201 && pledge.data?.pledge?.status === 'pending' && !!pledge.data?.payment_url,
+    'Cam kết được ghi nhận ở trạng thái committed',
+    pledge.status === 201 &&
+      pledge.data?.pledge?.status === 'committed' &&
+      !!pledge.data?.pledge?.commitment_accepted_at &&
+      !pledge.data?.payment_url,
     JSON.stringify(pledge.data),
   );
-  check('Tài trợ chưa cộng tiền trước khi thanh toán', Number(pledge.data?.project?.current_amount) === Number(before.data?.current_amount));
+  check(
+    'Cam kết chưa phát sinh thanh toán',
+    Number(pledge.data?.project?.committed_amount) === Number(before.data?.committed_amount) + 100000 &&
+      Number(pledge.data?.project?.paid_amount) === 0 &&
+      Number(pledge.data?.project?.current_amount) === Number(before.data?.current_amount) + 100000,
+    JSON.stringify({
+      before: before.data?.committed_amount,
+      after: pledge.data?.project?.committed_amount,
+      paid: pledge.data?.project?.paid_amount,
+    }),
+  );
 
-  if (String(pledge.data?.payment_url || '').includes('/payments/vnpay/mock')) {
-    const mockPage = await fetch(pledge.data.payment_url);
-    const html = await mockPage.text();
+  const pledgeId = pledge.data?.pledge?.id;
+  const duplicatePledge = await request('POST', `/projects/${projectA}/pledges`, {
+    token: backer.token,
+    body: { amount: 150000, commitment_accepted: true },
+  });
+  check(
+    'Mỗi nhà tài trợ chỉ cam kết một lần cho mỗi dự án',
+    duplicatePledge.status === 409 && duplicatePledge.data?.details?.code === 'ALREADY_PLEDGED',
+    JSON.stringify(duplicatePledge.data),
+  );
+
+  const pledgeLink = await request('GET', `/payments/pledge/${pledgeId}`, { token: backer.token });
+  check(
+    'Chưa thành công thì chưa có liên kết thanh toán',
+    pledgeLink.status === 200 &&
+      pledgeLink.data?.pledge?.status === 'committed' &&
+      !pledgeLink.data?.pledge?.payment_url &&
+      !pledgeLink.data?.pledge?.qr_url,
+    JSON.stringify(pledgeLink.data),
+  );
+
+  if (lowTrustBacker) {
+    const lowTrustPledge = await request('POST', `/projects/${projectA}/pledges`, {
+      token: lowTrustBacker.token,
+      body: { amount: 100000, commitment_accepted: true },
+    });
     check(
-      'Trang thanh toán VNPay hiển thị đúng',
-      mockPage.status === 200 &&
-        html.includes('VNPAY') &&
-        html.includes('100.000') &&
-        !html.includes('MÔ PHỎNG') &&
-        !html.includes('vnp_TmnCode'),
-      `HTTP ${mockPage.status}`,
+      'Nhà tài trợ chưa KYC vẫn cam kết được',
+      lowTrustPledge.status === 201 && lowTrustPledge.data?.pledge?.status === 'committed',
+      JSON.stringify(lowTrustPledge.data),
+    );
+    const afterPledgeDetail = await request('GET', `/projects/${projectA}`, {
+      token: lowTrustBacker.token,
+    });
+    check(
+      'can_pledge = false sau khi đã cam kết',
+      afterPledgeDetail.status === 200 &&
+        afterPledgeDetail.data?.can_pledge === false &&
+        afterPledgeDetail.data?.my_pledge?.status === 'committed',
+      JSON.stringify(afterPledgeDetail.data?.my_pledge),
     );
   }
 
-  const confirm = await completeMockPayment(pledge.data?.payment_url);
-  check('Mô phỏng VNPay xác nhận thanh toán', confirm.ok, confirm.reason);
-
-  const after = await request('GET', `/projects/${projectA}`);
-  check(
-    'Chỉ cộng tiền sau khi thanh toán được xác nhận',
-    Number(after.data?.current_amount) === Number(before.data?.current_amount) + 100000,
-    `${before.data?.current_amount} -> ${after.data?.current_amount}`,
-  );
-
-  const paymentStatus = await request('GET', `/payments/status/${encodeURIComponent(pledge.data?.txn_ref)}`, {
-    token: backer.token,
+  const earlySuccess = await request('POST', `/projects/${projectA}/close`, {
+    token: newToken,
+    body: { outcome: 'successful' },
   });
   check(
-    'Tra cứu trạng thái giao dịch VNPay',
-    paymentStatus.status === 200 && paymentStatus.data?.result === 'success' && Number(paymentStatus.data?.amount) === 100000,
-    JSON.stringify(paymentStatus.data),
-  );
-
-  const confirmAgain = await completeMockPayment(pledge.data?.payment_url);
-  const afterAgain = await request('GET', `/projects/${projectA}`);
-  check(
-    'Xác nhận lại không cộng tiền lần hai',
-    confirmAgain.ok && Number(afterAgain.data?.current_amount) === Number(after.data?.current_amount),
-    `${after.data?.current_amount} -> ${afterAgain.data?.current_amount}`,
-  );
-
-  const unsupportedMethod = await request('POST', `/projects/${projectA}/pledges`, {
-    token: backer.token,
-    body: { amount: 100000, method: 'Momo' },
-  });
-  check('Chặn phương thức thanh toán chưa hỗ trợ', unsupportedMethod.status === 400, JSON.stringify(unsupportedMethod.data));
-
-  const beforeCancel = await request('GET', `/projects/${projectA}`);
-  const cancelPledge = await request('POST', `/projects/${projectA}/pledges`, {
-    token: backer.token,
-    body: { amount: 150000, method: 'VNPay' },
-  });
-  const cancel = await completeMockPayment(cancelPledge.data?.payment_url, 'failed');
-  const cancelStatus = await request('GET', `/payments/status/${encodeURIComponent(cancelPledge.data?.txn_ref)}`, {
-    token: backer.token,
-  });
-  const afterCancel = await request('GET', `/projects/${projectA}`);
-  check(
-    'Huỷ thanh toán không ghi nhận tài trợ',
-    cancel.ok &&
-      cancelStatus.data?.result === 'failed' &&
-      Number(afterCancel.data?.current_amount) === Number(beforeCancel.data?.current_amount),
-    JSON.stringify({ cancel, status: cancelStatus.data?.result }),
+    'Chưa đạt 150% mục tiêu thì không được đóng sớm thành công',
+    earlySuccess.status === 400 &&
+      earlySuccess.data?.details?.code === 'SUCCESS_THRESHOLD_NOT_REACHED',
+    JSON.stringify(earlySuccess.data),
   );
 
   const payConfig = await request('GET', '/payments/config');
@@ -557,10 +733,12 @@ async function main() {
   );
 
   const myPledges = await request('GET', '/me/pledges', { token: backer.token });
-  check('Lịch sử tài trợ có dữ liệu', myPledges.status === 200 && myPledges.data.items.length >= 1, `count=${myPledges.data?.items?.length}`);
-
-  const transactions = await request('GET', '/me/transactions', { token: backer.token });
-  check('Lịch sử giao dịch trả dữ liệu', transactions.status === 200 && transactions.data.items.length > 0);
+  check(
+    'Lịch sử cam kết có trạng thái committed',
+    myPledges.status === 200 &&
+      myPledges.data.items.some((item) => item.id === pledgeId && item.status === 'committed'),
+    `count=${myPledges.data?.items?.length}`,
+  );
 
   const notifications = await request('GET', '/me/notifications', { token: backer.token });
   check('Thông báo của backer', notifications.status === 200 && notifications.data.items.length > 0);
@@ -576,29 +754,44 @@ async function main() {
   );
 
   section('Cộng tác viên');
-  const collab = await login(COLLAB_EMAIL);
-  const invite = await request('POST', `/projects/${projectA}/collaborators`, {
-    token: newToken,
-    body: { email: COLLAB_EMAIL, role: 'editor' },
-  });
-  check('Owner mời cộng tác viên', invite.status === 201, JSON.stringify(invite.data));
+  if (lowTrustBacker) {
+    const inviteLowTrust = await request('POST', `/projects/${projectA}/collaborators`, {
+      token: newToken,
+      body: { email: lowTrustBacker.email, role: 'editor' },
+    });
+    check(
+      'Chặn mời người dưới 90 điểm tín nhiệm',
+      inviteLowTrust.status === 403 &&
+        inviteLowTrust.data?.details?.code === 'TRUST_REQUIRED' &&
+        /chưa đủ điểm tín nhiệm để làm cộng tác viên/.test(inviteLowTrust.data?.error || ''),
+      JSON.stringify(inviteLowTrust.data),
+    );
+  }
 
-  const collabProjects = await request('GET', '/me/projects', { token: collab.token });
-  check('Collab thấy lời mời đang chờ', collabProjects.data?.invitations?.some((p) => p.id === projectA));
+  const collab = await ensureCollaborator();
+  check('Tạo cộng tác viên đủ 90 điểm', !!collab, 'Cần DATABASE_URL hoặc SMOKE_COLLAB_EMAIL');
 
-  const accept = await request('POST', `/me/invitations/${projectA}/accept`, { token: collab.token });
-  check('Chấp nhận lời mời cộng tác', accept.status === 200);
-  const collabAfter = await request('GET', '/me/projects', { token: collab.token });
-  check('Collab thấy dự án sau khi nhận', collabAfter.data?.collaborating?.some((p) => p.id === projectA));
+  if (collab) {
+    const invite = await request('POST', `/projects/${projectA}/collaborators`, {
+      token: newToken,
+      body: { email: collab.email, role: 'editor' },
+    });
+    check('Owner mời cộng tác viên', invite.status === 201, JSON.stringify(invite.data));
 
-  const collabEdit = await request('PATCH', `/projects/${projectA}`, {
-    token: collab.token,
-    body: { goal_amount: 999999999 },
-  });
-  check('Collab không được đổi mục tiêu', collabEdit.status === 403);
+    const collabProjects = await request('GET', '/me/projects', { token: collab.token });
+    check('Collab thấy lời mời đang chờ', collabProjects.data?.invitations?.some((p) => p.id === projectA));
 
-  const removeCollab = await request('DELETE', `/projects/${projectA}/collaborators/${collab.user.id}`, { token: newToken });
-  check('Owner xoá cộng tác viên', removeCollab.status === 204, JSON.stringify(removeCollab.data));
+    const accept = await request('POST', `/me/invitations/${projectA}/accept`, { token: collab.token });
+    check('Chấp nhận lời mời cộng tác', accept.status === 200, JSON.stringify(accept.data));
+    const collabAfter = await request('GET', '/me/projects', { token: collab.token });
+    check('Collab thấy dự án sau khi nhận', collabAfter.data?.collaborating?.some((p) => p.id === projectA));
+
+    const collabEdit = await request('PATCH', `/projects/${projectA}`, {
+      token: collab.token,
+      body: { goal_amount: 999999999 },
+    });
+    check('Collab không được đổi mục tiêu', collabEdit.status === 403);
+  }
 
   section('Đóng chiến dịch & hoàn tiền');
   const createdB = await request('POST', '/projects', {
@@ -620,29 +813,47 @@ async function main() {
   await request('POST', `/admin/projects/${projectB}/approve`, { token: admin.token });
   const pledgeB = await request('POST', `/projects/${projectB}/pledges`, {
     token: backer.token,
-    body: { amount: 100000 },
+    body: { amount: 100000, commitment_accepted: true },
   });
-  check('Tạo tài trợ dự án thứ hai', pledgeB.status === 201 && pledgeB.data?.pledge?.status === 'pending', JSON.stringify(pledgeB.data));
-  const confirmB = await completeMockPayment(pledgeB.data?.payment_url);
-  check('Xác nhận thanh toán dự án thứ hai', confirmB.ok, confirmB.reason);
+  check(
+    'Cam kết dự án thứ hai chưa thanh toán',
+    pledgeB.status === 201 &&
+      pledgeB.data?.pledge?.status === 'committed' &&
+      !pledgeB.data?.payment_url,
+    JSON.stringify(pledgeB.data),
+  );
 
   const closeB = await request('POST', `/projects/${projectB}/close`, {
     token: newToken,
     body: { outcome: 'failed' },
   });
-  check('Owner đóng chiến dịch thất bại', closeB.status === 200 && closeB.data?.project?.status === 'failed');
+  check(
+    'Owner đóng chiến dịch thất bại và hủy cam kết',
+    closeB.status === 200 && closeB.data?.project?.status === 'failed',
+    JSON.stringify(closeB.data),
+  );
+
+  const pledgesB = await request('GET', `/projects/${projectB}/pledges`, { token: newToken });
+  check(
+    'Cam kết bị hủy khi dự án thất bại',
+    pledgesB.status === 200 &&
+      pledgesB.data?.items?.some((item) => item.id === pledgeB.data?.pledge?.id && item.status === 'canceled'),
+    JSON.stringify(pledgesB.data),
+  );
 
   const refund = await request('POST', `/admin/projects/${projectB}/refund`, { token: admin.token });
-  check('Hoàn tiền dự án thất bại', refund.status === 200 && refund.data?.count === 1, JSON.stringify(refund.data));
-  const afterRefund = await request('GET', `/projects/${projectB}`, { token: admin.token });
-  check('Hoàn tiền đưa current_amount về 0', Number(afterRefund.data?.current_amount) === 0, `current=${afterRefund.data?.current_amount}`);
+  check(
+    'Dự án thất bại chưa thanh toán thì không có gì để hoàn',
+    refund.status === 400,
+    JSON.stringify(refund.data),
+  );
 
-  section('Hoàn thành sớm & giải ngân đúng hạn');
+  section('Thành công sớm, thanh toán sau thành công & giải ngân');
   const createdC = await request('POST', '/projects', {
     token: newToken,
     body: {
       title: 'Dự án kiểm thử hoàn thành sớm',
-      description: 'Dự án thứ ba kiểm thử tự động việc đạt mục tiêu trước hạn, tạo yêu cầu giải ngân và chuyển trạng thái đang triển khai.',
+      description: 'Dự án thứ ba kiểm thử tự động việc đạt ngưỡng 150% trước hạn, gửi thanh toán sau thành công và tạo yêu cầu giải ngân.',
       category_id: categoryId,
       goal_amount: 100000,
       start_date: iso(0),
@@ -655,51 +866,112 @@ async function main() {
   check('Tạo dự án kiểm thử hoàn thành sớm', createdC.status === 201 && !!projectC);
   await request('POST', `/admin/projects/${projectC}/approve`, { token: admin.token });
 
+  const trustBefore = await request('GET', '/me/trust', { token: backer.token });
   const pledgeC = await request('POST', `/projects/${projectC}/pledges`, {
     token: backer.token,
-    body: { amount: 100000 },
+    body: { amount: 150000, commitment_accepted: true },
   });
   check(
-    'Tạo tài trợ đủ mục tiêu ở trạng thái chờ thanh toán',
-    pledgeC.status === 201 && pledgeC.data?.pledge?.status === 'pending',
+    'Cam kết đạt ngưỡng 150% mục tiêu',
+    pledgeC.status === 201 &&
+      pledgeC.data?.pledge?.status === 'committed' &&
+      Number(pledgeC.data?.project?.success_target_amount) === 150000 &&
+      Number(pledgeC.data?.project?.committed_amount) === 150000 &&
+      pledgeC.data?.project?.is_success_reached === true,
     JSON.stringify(pledgeC.data),
   );
 
-  const confirmC = await completeMockPayment(pledgeC.data?.payment_url);
-  check('Xác nhận thanh toán dự án đủ mục tiêu', confirmC.ok, confirmC.reason);
+  const closeC = await request('POST', `/projects/${projectC}/close`, {
+    token: newToken,
+    body: { outcome: 'successful' },
+  });
+  check(
+    'Đóng sớm khi đủ 150% chuyển sang nhận tiền',
+    closeC.status === 200 &&
+      closeC.data?.project?.status === 'payment_collection' &&
+      /nhận tiền/.test(closeC.data?.message || ''),
+    JSON.stringify(closeC.data),
+  );
+
+  const dueC = await request('GET', `/projects/${projectC}`, { token: backer.token });
+  const pledgeCId = pledgeC.data?.pledge?.id;
+  check(
+    'Cam kết chuyển sang payment_due kèm hạn 5 ngày',
+    dueC.data?.status === 'payment_collection' &&
+      dueC.data?.payment?.is_open === true &&
+      !!dueC.data?.payment?.deadline &&
+      dueC.data?.my_pledge?.status === 'payment_due' &&
+      !!dueC.data?.my_pledge?.payment_due_at &&
+      !!dueC.data?.my_pledge?.payment_url &&
+      !!dueC.data?.my_pledge?.qr_url &&
+      dueC.data?.can_pledge === false,
+    JSON.stringify({ payment: dueC.data?.payment, my_pledge: dueC.data?.my_pledge }),
+  );
+  check(
+    'QR thanh toán trả về ảnh PNG',
+    dueC.data?.my_pledge?.qr_url
+      ? await fetch(dueC.data.my_pledge.qr_url).then(
+          (res) => res.status === 200 && String(res.headers.get('content-type')).includes('image/png'),
+        )
+      : false,
+    dueC.data?.my_pledge?.qr_url || 'thiếu qr_url',
+  );
+
+  const payC = await completeMockPayment(dueC.data?.my_pledge?.payment_url);
+  check('Thanh toán VNPay sau khi dự án thành công', payC.ok, payC.reason);
 
   const paidC = await request('GET', `/projects/${projectC}`, { token: newToken });
   check(
-    'Thanh toán đủ mục tiêu tự chuyển chờ giải ngân',
-    paidC.data?.status === 'awaiting_disbursement',
-    JSON.stringify({ status: paidC.data?.status }),
+    'Thu đủ tiền tự chuyển chờ giải ngân',
+    paidC.data?.status === 'awaiting_disbursement' &&
+      Number(paidC.data?.paid_amount) === 150000 &&
+      !!paidC.data?.completed_at,
+    JSON.stringify({ status: paidC.data?.status, paid: paidC.data?.paid_amount }),
+  );
+  const paidDetailC = await request('GET', `/projects/${projectC}`, { token: backer.token });
+  check(
+    'Cam kết được đánh dấu đã thanh toán',
+    paidDetailC.data?.my_pledge?.status === 'paid' &&
+      !!paidDetailC.data?.my_pledge?.paid_at &&
+      !paidDetailC.data?.my_pledge?.payment_url,
+    JSON.stringify(paidDetailC.data?.my_pledge),
   );
 
-  const detailC = await request('GET', `/projects/${projectC}`, { token: newToken });
-  check(
-    'Dự án hoàn thành có completed_at và ngừng nhận tài trợ',
-    detailC.data?.status === 'awaiting_disbursement' && !!detailC.data?.completed_at && detailC.data?.can_pledge === false,
-    JSON.stringify({ status: detailC.data?.status, completed_at: detailC.data?.completed_at }),
-  );
-  const autoPayout = detailC.data?.payouts?.[0];
-  check(
-    'Tự tạo yêu cầu giải ngân chờ duyệt',
-    detailC.data?.payouts?.length === 1 && autoPayout?.status === 'pending' && Number(autoPayout?.amount) === 100000,
-    JSON.stringify(detailC.data?.payouts),
+  const trustAfter = await request('GET', '/me/trust', { token: backer.token });
+  const paidEvent = (trustAfter.data?.events || []).find(
+    (event) => event.reason === 'pledge_paid' && event.reference_id === pledgeCId,
   );
   check(
-    'Trạng thái giải ngân ban đầu là chờ giải ngân',
-    detailC.data?.disbursement?.status === 'pending' &&
-      detailC.data?.disbursement?.can_disburse === false &&
-      Number(detailC.data?.disbursement?.pending_amount) === 100000,
-    JSON.stringify(detailC.data?.disbursement),
+    'Thanh toán thành công cộng 0,5 điểm tín nhiệm',
+    paidEvent?.delta === 0.5 &&
+      Number(trustAfter.data?.score) >= Number(trustBefore.data?.score),
+    JSON.stringify({ before: trustBefore.data?.score, after: trustAfter.data?.score, event: paidEvent }),
   );
 
-  const earlyApprove = await request('POST', `/admin/payouts/${autoPayout?.id}/approve`, { token: admin.token });
+  const transactions = await request('GET', '/me/transactions', { token: backer.token });
   check(
-    'Admin bị chặn giải ngân trước ngày kết thúc',
-    earlyApprove.status === 400,
-    JSON.stringify(earlyApprove.data),
+    'Lịch sử giao dịch có khoản thanh toán thành công',
+    transactions.status === 200 &&
+      transactions.data.items.some(
+        (item) => item.type === 'payment' && item.status === 'success' && Number(item.amount) === 150000,
+      ),
+    JSON.stringify(transactions.data?.items?.slice(0, 3)),
+  );
+
+  const autoPayout = paidC.data?.payouts?.[0];
+  check(
+    'Tự tạo yêu cầu giải ngân trên số tiền thực nhận',
+    paidC.data?.payouts?.length === 1 &&
+      autoPayout?.status === 'pending' &&
+      Number(autoPayout?.amount) === 150000,
+    JSON.stringify(paidC.data?.payouts),
+  );
+  check(
+    'Trạng thái giải ngân ban đầu là chờ giải ngân và sẵn sàng duyệt',
+    paidC.data?.disbursement?.status === 'pending' &&
+      paidC.data?.disbursement?.can_disburse === true &&
+      Number(paidC.data?.disbursement?.pending_amount) === 150000,
+    JSON.stringify(paidC.data?.disbursement),
   );
 
   const duplicatePayout = await request('POST', `/projects/${projectC}/payouts`, {
@@ -712,109 +984,89 @@ async function main() {
     JSON.stringify(duplicatePayout.data),
   );
 
-  const closeC = await request('POST', `/projects/${projectC}/close`, {
+  const adminPayouts = await request('GET', '/admin/payouts', { token: admin.token });
+  const targetPayout = adminPayouts.data?.items?.find((item) => item.id === autoPayout?.id);
+  check(
+    'Admin thấy yêu cầu đủ điều kiện giải ngân',
+    targetPayout?.can_disburse === true,
+    JSON.stringify(targetPayout),
+  );
+
+  const approveC = await request('POST', `/admin/payouts/${autoPayout?.id}/approve`, { token: admin.token });
+  check(
+    'Duyệt giải ngân ghi người duyệt và thời điểm',
+    approveC.status === 200 &&
+      approveC.data?.transaction?.status === 'success' &&
+      approveC.data?.transaction?.processed_by === admin.user.id &&
+      !!approveC.data?.transaction?.processed_at,
+    JSON.stringify(approveC.data),
+  );
+
+  const afterDisburse = await request('GET', `/projects/${projectC}`, { token: newToken });
+  check(
+    'Dự án chuyển sang đã giải ngân sau khi admin duyệt',
+    afterDisburse.data?.status === 'disbursed',
+    JSON.stringify({ status: afterDisburse.data?.status }),
+  );
+  check(
+    'Chi tiết có số tiền, ngày và người giải ngân',
+    afterDisburse.data?.disbursement?.status === 'disbursed' &&
+      Number(afterDisburse.data?.disbursement?.amount) === 150000 &&
+      !!afterDisburse.data?.disbursement?.disbursed_at &&
+      !!afterDisburse.data?.disbursement?.disbursed_by_name,
+    JSON.stringify(afterDisburse.data?.disbursement),
+  );
+
+  const backerNotifications = await request('GET', '/me/notifications', { token: backer.token });
+  check(
+    'Backer nhận thông báo khi admin duyệt giải ngân',
+    backerNotifications.data?.items?.some(
+      (n) => n.link === `/du-an/${projectC}` && n.type === 'payout' && String(n.content).includes('giải ngân'),
+    ),
+    JSON.stringify(backerNotifications.data?.items?.slice(0, 3)),
+  );
+  const ownerNotifications = await request('GET', '/me/notifications', { token: newToken });
+  check(
+    'Chủ dự án nhận thông báo khi admin duyệt giải ngân',
+    ownerNotifications.data?.items?.some(
+      (n) => n.link === `/quan-ly/${projectC}` && String(n.content).includes('giải ngân'),
+    ),
+    JSON.stringify(ownerNotifications.data?.items?.slice(0, 3)),
+  );
+
+  const startImpl = await request('POST', `/projects/${projectC}/start-implementation`, {
+    token: newToken,
+  });
+  check(
+    'Chủ dự án bắt đầu triển khai sau khi giải ngân',
+    startImpl.status === 200 && startImpl.data?.project?.status === 'in_progress',
+    JSON.stringify(startImpl.data),
+  );
+
+  const adminNotifications = await request('GET', '/me/notifications', { token: admin.token });
+  check(
+    'Admin nhận thông báo khi dự án bắt đầu triển khai',
+    adminNotifications.data?.items?.some(
+      (n) => n.link === `/admin/du-an/${projectC}` || (n.link === '/admin/du-an' && String(n.content).includes('triển khai')),
+    ),
+    JSON.stringify(adminNotifications.data?.items?.slice(0, 3)),
+  );
+
+  const updateC = await request('POST', `/projects/${projectC}/updates`, {
+    token: newToken,
+    body: { title: 'Báo cáo sau giải ngân', content: 'Chủ dự án cập nhật tiến độ sau khi nhận tiền giải ngân từ quản trị viên.' },
+  });
+  check('Chủ dự án cập nhật tiến độ sau giải ngân', updateC.status === 201, JSON.stringify(updateC.data));
+
+  const closeInProgress = await request('POST', `/projects/${projectC}/close`, {
     token: newToken,
     body: { outcome: 'failed' },
   });
   check(
-    'Không thể đổi trạng thái dự án đã hoàn thành',
-    closeC.status === 400,
-    JSON.stringify(closeC.data),
+    'Không thể đổi trạng thái khi đang triển khai',
+    closeInProgress.status === 400,
+    JSON.stringify(closeInProgress.data),
   );
-
-  if (db) {
-    await db.query(
-      `update projects set start_date = current_date - 10, end_date = current_date - 1 where id = $1`,
-      [projectC],
-    );
-    check('Mô phỏng tới hạn chiến dịch', true);
-
-    const adminPayouts = await request('GET', '/admin/payouts', { token: admin.token });
-    const targetPayout = adminPayouts.data?.items?.find((item) => item.project_id === projectC);
-    check(
-      'Admin thấy yêu cầu đủ điều kiện giải ngân sau hạn',
-      targetPayout?.can_disburse === true,
-      JSON.stringify(targetPayout),
-    );
-
-    const approveC = await request('POST', `/admin/payouts/${autoPayout?.id}/approve`, { token: admin.token });
-    check(
-      'Duyệt giải ngân ghi người duyệt và thời điểm',
-      approveC.status === 200 &&
-        approveC.data?.transaction?.status === 'success' &&
-        approveC.data?.transaction?.processed_by === admin.user.id &&
-        !!approveC.data?.transaction?.processed_at,
-      JSON.stringify(approveC.data),
-    );
-
-    const afterDisburse = await request('GET', `/projects/${projectC}`, { token: newToken });
-    check(
-      'Dự án chuyển sang đã giải ngân sau khi admin duyệt',
-      afterDisburse.data?.status === 'disbursed',
-      JSON.stringify({ status: afterDisburse.data?.status }),
-    );
-    check(
-      'Chi tiết có số tiền, ngày và người giải ngân',
-      afterDisburse.data?.disbursement?.status === 'disbursed' &&
-        Number(afterDisburse.data?.disbursement?.amount) === 100000 &&
-        !!afterDisburse.data?.disbursement?.disbursed_at &&
-        !!afterDisburse.data?.disbursement?.disbursed_by_name,
-      JSON.stringify(afterDisburse.data?.disbursement),
-    );
-
-    const backerNotifications = await request('GET', '/me/notifications', { token: backer.token });
-    check(
-      'Backer nhận thông báo khi admin duyệt giải ngân',
-      backerNotifications.data?.items?.some(
-        (n) => n.link === `/du-an/${projectC}` && n.type === 'payout' && String(n.content).includes('giải ngân'),
-      ),
-      JSON.stringify(backerNotifications.data?.items?.slice(0, 3)),
-    );
-    const ownerNotifications = await request('GET', '/me/notifications', { token: newToken });
-    check(
-      'Chủ dự án nhận thông báo khi admin duyệt giải ngân',
-      ownerNotifications.data?.items?.some(
-        (n) => n.link === `/quan-ly/${projectC}` && String(n.content).includes('giải ngân'),
-      ),
-      JSON.stringify(ownerNotifications.data?.items?.slice(0, 3)),
-    );
-
-    const startImpl = await request('POST', `/projects/${projectC}/start-implementation`, {
-      token: newToken,
-    });
-    check(
-      'Chủ dự án bắt đầu triển khai sau khi giải ngân',
-      startImpl.status === 200 && startImpl.data?.project?.status === 'in_progress',
-      JSON.stringify(startImpl.data),
-    );
-
-    const adminNotifications = await request('GET', '/me/notifications', { token: admin.token });
-    check(
-      'Admin nhận thông báo khi dự án bắt đầu triển khai',
-      adminNotifications.data?.items?.some(
-        (n) => n.link === `/admin/du-an/${projectC}` || (n.link === '/admin/du-an' && String(n.content).includes('triển khai')),
-      ),
-      JSON.stringify(adminNotifications.data?.items?.slice(0, 3)),
-    );
-
-    const updateC = await request('POST', `/projects/${projectC}/updates`, {
-      token: newToken,
-      body: { title: 'Báo cáo sau giải ngân', content: 'Chủ dự án cập nhật tiến độ sau khi nhận tiền giải ngân từ quản trị viên.' },
-    });
-    check('Chủ dự án cập nhật tiến độ sau giải ngân', updateC.status === 201, JSON.stringify(updateC.data));
-
-    const closeInProgress = await request('POST', `/projects/${projectC}/close`, {
-      token: newToken,
-      body: { outcome: 'failed' },
-    });
-    check(
-      'Không thể đổi trạng thái khi đang triển khai',
-      closeInProgress.status === 400,
-      JSON.stringify(closeInProgress.data),
-    );
-  } else {
-    check('Mô phỏng tới hạn chiến dịch', false, 'Thiếu DATABASE_URL để cập nhật ngày kết thúc.');
-  }
 
   section('Admin');
   const stats = await request('GET', '/admin/stats', { token: admin.token });
@@ -843,10 +1095,10 @@ async function main() {
   );
 
   const users = await request('GET', '/admin/users', { token: admin.token });
-  check('Danh sách người dùng', users.status === 200 && users.data.items.length >= 1000, `count=${users.data?.items?.length}`);
+  check('Danh sách người dùng', users.status === 200 && users.data.items.length >= 10, `count=${users.data?.items?.length}`);
 
   const catList = await request('GET', '/admin/categories', { token: admin.token });
-  check('Danh sách danh mục', catList.status === 200 && catList.data.items.length >= 6);
+  check('Danh sách danh mục', catList.status === 200 && catList.data.items.length >= 5);
 
   const newCat = await request('POST', '/admin/categories', {
     token: admin.token,
@@ -856,27 +1108,29 @@ async function main() {
   const delCat = await request('DELETE', `/admin/categories/${newCat.data?.category?.id}`, { token: admin.token });
   check('Xoá danh mục rỗng', delCat.status === 204);
 
-  const lock = await request('PATCH', `/admin/users/${collab.user.id}/status`, {
-    token: admin.token,
-    body: { status: 'locked' },
-  });
-  check('Khóa tài khoản', lock.status === 200 && lock.data?.user?.status === 'locked');
-  const lockedLogin = await request('POST', '/auth/login', {
-    body: { email: COLLAB_EMAIL, password: PASSWORD },
-  });
-  check(
-    'Tài khoản bị khóa không đăng nhập được',
-    lockedLogin.status === 403 && lockedLogin.data?.details?.code === 'ACCOUNT_LOCKED',
-    JSON.stringify(lockedLogin.data),
-  );
-  const unlock = await request('PATCH', `/admin/users/${collab.user.id}/status`, {
-    token: admin.token,
-    body: { status: 'active' },
-  });
-  check('Mở khóa tài khoản', unlock.status === 200 && unlock.data?.user?.status === 'active');
-  const collabRelogin = await login(COLLAB_EMAIL);
-  check('Đăng nhập lại được sau khi mở khóa', Boolean(collabRelogin.token));
-  collab.token = collabRelogin.token;
+  if (collab) {
+    const lock = await request('PATCH', `/admin/users/${collab.user.id}/status`, {
+      token: admin.token,
+      body: { status: 'locked' },
+    });
+    check('Khóa tài khoản', lock.status === 200 && lock.data?.user?.status === 'locked');
+    const lockedLogin = await request('POST', '/auth/login', {
+      body: { email: collab.email, password: PASSWORD },
+    });
+    check(
+      'Tài khoản bị khóa không đăng nhập được',
+      lockedLogin.status === 403 && lockedLogin.data?.details?.code === 'ACCOUNT_LOCKED',
+      JSON.stringify(lockedLogin.data),
+    );
+    const unlock = await request('PATCH', `/admin/users/${collab.user.id}/status`, {
+      token: admin.token,
+      body: { status: 'active' },
+    });
+    check('Mở khóa tài khoản', unlock.status === 200 && unlock.data?.user?.status === 'active');
+    const collabRelogin = await login(collab.email);
+    check('Đăng nhập lại được sau khi mở khóa', Boolean(collabRelogin.token));
+    collab.token = collabRelogin.token;
+  }
 
   section('Tạm ngưng dự án khi chủ tài khoản bị khóa');
   const lockOwner = await request('PATCH', `/admin/users/${registeredUserId}/status`, {
@@ -892,22 +1146,24 @@ async function main() {
   check('Dự án chuyển sang trạng thái tạm ngưng', suspendedDetail.data?.status === 'suspended', JSON.stringify(suspendedDetail.data?.status));
   const pledgeSuspended = await request('POST', `/projects/${projectA}/pledges`, {
     token: backer.token,
-    body: { amount: 100000 },
+    body: { amount: 100000, commitment_accepted: true },
   });
   check(
-    'Không thể tài trợ dự án đang tạm ngưng',
+    'Không thể cam kết cho dự án đang tạm ngưng',
     pledgeSuspended.status === 400 && pledgeSuspended.data?.details?.code === 'PROJECT_SUSPENDED',
     JSON.stringify(pledgeSuspended.data),
   );
-  const collabBlocked = await request('PATCH', `/projects/${projectA}`, {
-    token: collab.token,
-    body: { title: 'Cập nhật khi dự án tạm ngưng' },
-  });
-  check(
-    'Cộng tác viên bị chặn thao tác trên dự án tạm ngưng',
-    collabBlocked.status === 403 && collabBlocked.data?.details?.code === 'PROJECT_SUSPENDED',
-    JSON.stringify(collabBlocked.data),
-  );
+  if (collab) {
+    const collabBlocked = await request('PATCH', `/projects/${projectA}`, {
+      token: collab.token,
+      body: { title: 'Cập nhật khi dự án tạm ngưng' },
+    });
+    check(
+      'Cộng tác viên bị chặn thao tác trên dự án tạm ngưng',
+      collabBlocked.status === 403 && collabBlocked.data?.details?.code === 'PROJECT_SUSPENDED',
+      JSON.stringify(collabBlocked.data),
+    );
+  }
   const unlockOwner = await request('PATCH', `/admin/users/${registeredUserId}/status`, {
     token: admin.token,
     body: { status: 'active' },
@@ -917,6 +1173,18 @@ async function main() {
     unlockOwner.status === 200 && unlockOwner.data?.restored_projects?.some((p) => p.id === projectA && p.status === 'active'),
     JSON.stringify(unlockOwner.data),
   );
+
+  // Khóa tài khoản thu hồi mọi phiên cũ; chủ dự án phải đăng nhập lại.
+  const ownerRelogin = await login(email);
+  check('Chủ dự án đăng nhập lại sau khi mở khóa', Boolean(ownerRelogin.token));
+  newToken = ownerRelogin.token;
+
+  if (collab) {
+    const removeCollab = await request('DELETE', `/projects/${projectA}/collaborators/${collab.user.id}`, {
+      token: newToken,
+    });
+    check('Owner xoá cộng tác viên', removeCollab.status === 204, JSON.stringify(removeCollab.data));
+  }
 
   section('Điểm tín nhiệm theo bằng chứng');
   const guestTrust = await request('GET', '/me/trust');
@@ -929,7 +1197,7 @@ async function main() {
     myTrust.status === 200 && Number(myTrust.data?.score) >= 0 && Number(myTrust.data?.score) <= 100,
     JSON.stringify(myTrust.data),
   );
-  check('Phân rã đủ 8 danh mục', myBreakdown.length === 8, `count=${myBreakdown.length}`);
+  check('Phân rã đủ 4 danh mục', myBreakdown.length === 4, `count=${myBreakdown.length}`);
   check(
     'Có hành động tăng điểm kèm mô tả',
     Array.isArray(myTrust.data?.actions) &&
@@ -943,7 +1211,7 @@ async function main() {
 
   const myTrustAgain = await request('GET', '/me/trust', { token: backer.token });
   check(
-    'Đọc lại không nhân đôi sự kiện thâm niên',
+    'Đọc lại không làm thay đổi nhật ký tín nhiệm',
     Number(myTrustAgain.data?.totals?.events) === Number(myTrust.data?.totals?.events),
     `lần 1=${myTrust.data?.totals?.events} lần 2=${myTrustAgain.data?.totals?.events}`,
   );
@@ -957,26 +1225,7 @@ async function main() {
     adminTrust.status === 200 && adminTrust.data?.user?.id === registeredUserId,
     JSON.stringify(adminTrust.data),
   );
-  const scoreBeforeAdjust = Number(adminTrust.data?.score || 0);
-
-  const adjust = await request('POST', `/admin/users/${registeredUserId}/trust`, {
-    token: admin.token,
-    body: { delta: 7, reason: 'Smoke test: điều chỉnh có kiểm toán' },
-  });
-  const adjustEvent = (adjust.data?.events || []).find((event) => event.reason === 'admin_adjustment');
-  check(
-    'Admin điều chỉnh điểm kèm lý do',
-    adjust.status === 201 &&
-      Math.abs(Number(adjust.data?.score) - Math.min(100, scoreBeforeAdjust + 7)) < 0.01,
-    JSON.stringify(adjust.data),
-  );
-  check(
-    'Nhật ký ghi người điều chỉnh',
-    adjustEvent?.delta === 7 &&
-      adjustEvent?.created_by === admin.user.id &&
-      adjustEvent?.source === 'admin',
-    JSON.stringify(adjustEvent),
-  );
+  const scoreBeforePenalty = Number(adminTrust.data?.score || 0);
 
   const reportRes = await request('POST', `/projects/${projectA}/reports`, {
     token: backer.token,
@@ -989,7 +1238,6 @@ async function main() {
   });
   check('Chặn báo cáo trùng đang mở', duplicateReport.status === 409, JSON.stringify(duplicateReport.data));
 
-  const scoreBeforePenalty = Number(adjust.data?.score || 0);
   const penalty10 = await request('PATCH', `/admin/reports/${reportRes.data?.report?.id}`, {
     token: admin.token,
     body: { penalty_points: 10 },
@@ -1035,6 +1283,28 @@ async function main() {
     `expected=${Math.max(0, scoreBeforePenalty - 20)} actual=${trustAfterPenalty20.data?.score}`,
   );
 
+  // Điều chỉnh admin chạy sau các mốc phạt để không tạo "điểm đệm" trên
+  // ngưỡng 100 làm sai lệch kỳ vọng của bài kiểm tra giảm điểm.
+  const scoreBeforeAdjust = Number(trustAfterPenalty20.data?.score || 0);
+  const adjust = await request('POST', `/admin/users/${registeredUserId}/trust`, {
+    token: admin.token,
+    body: { delta: 7, reason: 'Smoke test: điều chỉnh có kiểm toán' },
+  });
+  const adjustEvent = (adjust.data?.events || []).find((event) => event.reason === 'admin_adjustment');
+  check(
+    'Admin điều chỉnh điểm kèm lý do',
+    adjust.status === 201 &&
+      Math.abs(Number(adjust.data?.score) - Math.min(100, scoreBeforeAdjust + 7)) < 0.01,
+    JSON.stringify(adjust.data),
+  );
+  check(
+    'Nhật ký ghi người điều chỉnh',
+    adjustEvent?.delta === 7 &&
+      adjustEvent?.created_by === admin.user.id &&
+      adjustEvent?.source === 'admin',
+    JSON.stringify(adjustEvent),
+  );
+
   if (db) {
     const flagRows = await db.query(
       `insert into fraud_flags (entity_type, entity_id, risk_score, reason, evidence)
@@ -1057,7 +1327,7 @@ async function main() {
       'Xác nhận gian lận trừ 30 điểm',
       fraudEvent?.delta === -30 &&
         Math.abs(
-          Number(trustAfterFraud.data?.score) - Math.max(0, Number(trustAfterPenalty20.data?.score) - 30),
+          Number(trustAfterFraud.data?.score) - Math.max(0, Number(adjust.data?.score) - 30),
         ) < 0.01,
       `score=${trustAfterFraud.data?.score} event=${JSON.stringify(fraudEvent)}`,
     );

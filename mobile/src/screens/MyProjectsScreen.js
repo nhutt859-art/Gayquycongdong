@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
@@ -9,13 +9,25 @@ import {
   Badge,
   Button,
   Card,
-  EmptyState,
   ErrorState,
   Loading,
   Screen,
   SectionHeader,
   StatusBadge,
 } from '../components/ui';
+
+const OWNER_TABS = [
+  ['in_progress', 'Đang thực hiện'],
+  ['failed', 'Thất bại'],
+  ['success', 'Thành công'],
+];
+
+function ownerTabOf(project) {
+  if (project?.tab) return project.tab;
+  if (['disbursed', 'in_progress'].includes(project?.status)) return 'success';
+  if (['failed', 'canceled'].includes(project?.status)) return 'failed';
+  return 'in_progress';
+}
 
 function ProjectRow({ project, onOpen, onManage, role }) {
   return (
@@ -53,6 +65,7 @@ export default function MyProjectsScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  const [tab, setTab] = useState('in_progress');
 
   const load = useCallback(async () => {
     if (!currentUser) {
@@ -106,22 +119,59 @@ export default function MyProjectsScreen({ navigation }) {
     );
   }
 
+  const trustScore = Number(currentUser.trust_score || 0);
+  const needsTrust = currentUser.role !== 'admin' && trustScore < 90;
+  const needsProjectTrust = currentUser.role !== 'admin' && trustScore < 100;
+  const tabCounts = OWNER_TABS.reduce((acc, [key]) => {
+    acc[key] =
+      data.owned.filter((p) => ownerTabOf(p) === key).length +
+      data.collaborating.filter((p) => ownerTabOf(p) === key).length;
+    return acc;
+  }, {});
+  const ownedInTab = data.owned.filter((p) => ownerTabOf(p) === tab);
+  const collaboratingInTab = data.collaborating.filter((p) => ownerTabOf(p) === tab);
+  const totalProjects = data.owned.length + data.collaborating.length;
+
   return (
     <Screen>
       <SectionHeader
         title="Dự án của tôi"
         subtitle="Dự án sở hữu, cộng tác và lời mời"
-        action={<Button title="+ Tạo dự án" onPress={() => navigation.navigate('CreateProject')} />}
+        action={
+          <Button
+            title="+ Tạo dự án"
+            disabled={needsProjectTrust}
+            onPress={() => navigation.navigate('CreateProject')}
+          />
+        }
       />
 
       {loading ? <Loading text="Đang tải dự án…" /> : null}
       {!loading && error ? <ErrorState message={error} onRetry={load} /> : null}
+
+      {!loading && !error && needsProjectTrust ? (
+        <Card style={{ padding: 12, marginBottom: 8, backgroundColor: colors.amberSoft, borderColor: '#fde68a' }}>
+          <Text style={{ fontSize: 12, color: '#92400e', lineHeight: 18 }}>
+            ⛔ Bạn cần đủ <Text style={{ fontWeight: '900' }}>100 điểm tín nhiệm</Text> để tạo dự án (hiện tại:{' '}
+            {trustScore} điểm). Điểm được cộng từ xác thực email (+60), hồ sơ (+15), KYC (+25) và thanh toán cam kết
+            thành công (+0,5, tối đa 5 điểm/tháng).
+          </Text>
+        </Card>
+      ) : null}
 
       {!loading && !error ? (
         <>
           {data.invitations.length > 0 ? (
             <>
               <SectionHeader title="Lời mời cộng tác" subtitle={`${data.invitations.length} lời mời đang chờ`} />
+              {needsTrust ? (
+                <Card style={{ padding: 12, marginBottom: 8, backgroundColor: colors.amberSoft, borderColor: '#fde68a' }}>
+                  <Text style={{ fontSize: 12, color: '#92400e', lineHeight: 18 }}>
+                    ⛔ Bạn cần tối thiểu <Text style={{ fontWeight: '900' }}>90 điểm tín nhiệm</Text> để chấp nhận lời
+                    mời cộng tác (hiện tại: {trustScore} điểm). Bạn vẫn có thể từ chối lời mời.
+                  </Text>
+                </Card>
+              ) : null}
               {data.invitations.map((inv) => (
                 <Card key={inv.id} style={{ padding: 12, marginBottom: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
@@ -144,6 +194,7 @@ export default function MyProjectsScreen({ navigation }) {
                     <Button
                       title="Chấp nhận"
                       loading={busy === inv.id}
+                      disabled={needsTrust}
                       onPress={() => handleInvitation(inv.id, 'accept')}
                       style={{ flex: 1 }}
                     />
@@ -153,13 +204,36 @@ export default function MyProjectsScreen({ navigation }) {
             </>
           ) : null}
 
-          <SectionHeader title="Dự án sở hữu" subtitle={`${data.owned.length} dự án`} />
-          {data.owned.length === 0 ? (
-            <EmptyState icon="🌱" title="Bạn chưa tạo dự án nào">
-              Bắt đầu chiến dịch đầu tiên để gây quỹ cho cộng đồng.
-            </EmptyState>
+          {totalProjects > 0 ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 }}>
+              {OWNER_TABS.map(([key, label]) => (
+                <Pressable
+                  key={key}
+                  onPress={() => setTab(key)}
+                  style={{
+                    backgroundColor: tab === key ? '#1e293b' : colors.white,
+                    borderRadius: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    marginRight: 6,
+                    marginBottom: 6,
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: tab === key ? '#fff' : colors.muted }}>
+                    {label} ({tabCounts[key] || 0})
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+
+          <SectionHeader title={`Dự án sở hữu · ${OWNER_TABS.find(([key]) => key === tab)?.[1]}`} subtitle={`${ownedInTab.length} dự án`} />
+          {ownedInTab.length === 0 ? (
+            <Card style={{ padding: 14, marginBottom: 8 }}>
+              <Text style={{ fontSize: 12, color: colors.muted }}>Không có dự án ở mục này.</Text>
+            </Card>
           ) : (
-            data.owned.map((p) => (
+            ownedInTab.map((p) => (
               <ProjectRow
                 key={p.id}
                 project={p}
@@ -170,13 +244,13 @@ export default function MyProjectsScreen({ navigation }) {
             ))
           )}
 
-          <SectionHeader title="Dự án cộng tác" subtitle={`${data.collaborating.length} dự án`} />
-          {data.collaborating.length === 0 ? (
+          <SectionHeader title="Dự án cộng tác" subtitle={`${collaboratingInTab.length} dự án`} />
+          {collaboratingInTab.length === 0 ? (
             <Card style={{ padding: 14 }}>
-              <Text style={{ fontSize: 12, color: colors.muted }}>Bạn chưa cộng tác dự án nào.</Text>
+              <Text style={{ fontSize: 12, color: colors.muted }}>Không có dự án cộng tác ở mục này.</Text>
             </Card>
           ) : (
-            data.collaborating.map((p) => (
+            collaboratingInTab.map((p) => (
               <ProjectRow
                 key={p.id}
                 project={p}

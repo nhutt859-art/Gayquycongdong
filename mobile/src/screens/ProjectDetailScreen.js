@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
-import { asArray, daysLeft, disbursementStatusVi, formatDate, formatDateTime, timeAgo, vnd } from '../lib/format';
+import { asArray, daysLeft, disbursementStatusVi, formatDate, formatDateTime, pledgeStatusVi, stripHtml, timeAgo, vnd } from '../lib/format';
 import { colors, radius } from '../theme';
 import {
   AIBox,
@@ -220,15 +220,21 @@ export default function ProjectDetailScreen({ navigation, route }) {
   const isOwner = project.my_role === 'owner';
   const collaborators = (project.collaborators || []).filter((c) => c.accepted_at);
   const ended = daysLeft(project.end_date) === 'Đã kết thúc';
+  const myPledge = project.my_pledge;
+  const successTarget = Number(
+    project.success_target_amount || Math.round(Number(project.goal_amount) * 1.5),
+  );
   let donateMessage = '';
-  if (!currentUser) donateMessage = 'Đăng nhập để tài trợ dự án.';
+  if (!currentUser) donateMessage = 'Đăng nhập để cam kết tài trợ dự án.';
   else if (project.owner_id === currentUser.id) donateMessage = 'Bạn không thể tài trợ chính dự án của mình.';
   else if (currentUser.role === 'admin') donateMessage = 'Quản trị viên không thực hiện tài trợ.';
+  else if (myPledge) donateMessage = `Bạn đã cam kết ${vnd(myPledge.amount)} cho dự án này (${pledgeStatusVi[myPledge.status] || myPledge.status}).`;
   else if (project.status === 'suspended') donateMessage = 'Dự án đang tạm ngưng do chủ dự án bị khóa tài khoản.';
-  else if (project.status === 'successful') donateMessage = 'Dự án đã đạt mục tiêu và ngừng nhận tài trợ.';
-  else if (project.status === 'awaiting_disbursement') donateMessage = 'Dự án đã đạt mục tiêu, đang chờ giải ngân và không nhận tài trợ mới.';
-  else if (project.status === 'disbursed') donateMessage = 'Dự án đã được giải ngân và không nhận tài trợ mới.';
-  else if (project.status === 'in_progress') donateMessage = 'Dự án đang triển khai và không nhận tài trợ mới.';
+  else if (project.status === 'payment_collection') donateMessage = 'Dự án đã thành công và đang nhận tiền, không nhận cam kết mới.';
+  else if (project.status === 'successful') donateMessage = 'Dự án đã thành công và ngừng nhận cam kết mới.';
+  else if (project.status === 'awaiting_disbursement') donateMessage = 'Dự án đã thành công, đang chờ giải ngân và không nhận cam kết mới.';
+  else if (project.status === 'disbursed') donateMessage = 'Dự án đã được giải ngân và không nhận cam kết mới.';
+  else if (project.status === 'in_progress') donateMessage = 'Dự án đang triển khai và không nhận cam kết mới.';
   else if (project.status !== 'active') donateMessage = 'Dự án không ở trạng thái đang gây quỹ.';
   else if (ended) donateMessage = 'Chiến dịch đã hết hạn.';
 
@@ -254,18 +260,18 @@ export default function ProjectDetailScreen({ navigation, route }) {
             {project.title}
           </Text>
           <Text style={{ fontSize: 12, color: colors.muted, marginTop: 4 }}>
-            Tổ chức bởi <Text style={{ fontWeight: '700', color: '#334155' }}>{project.owner_name}</Text> · Tin cậy{' '}
-            {Math.round(Number(project.owner_trust_score || 0))}/100
+            Tổ chức bởi <Text style={{ fontWeight: '700', color: '#334155' }}>{project.owner_name}</Text> · Tín nhiệm{' '}
+            {Math.round(Number(project.owner_trust_score || 0))} điểm
           </Text>
           <View style={{ marginTop: 10 }}>
             <ProgressBar project={project} />
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 }}>
             {[
-              ['Đã huy động', vnd(project.current_amount)],
-              ['Mục tiêu', vnd(project.goal_amount)],
+              ['Đã cam kết', vnd(project.committed_amount ?? project.current_amount)],
+              ['Đã thanh toán', vnd(project.paid_amount)],
+              ['Ngưỡng 150%', vnd(successTarget)],
               ['Nhà tài trợ', String(project.backer_count || 0)],
-              ['Theo dõi', String(project.follower_count || 0)],
             ].map(([label, value]) => (
               <View key={label} style={{ width: '50%', padding: 3 }}>
                 <View style={{ backgroundColor: colors.slateSoft, borderRadius: 10, padding: 8 }}>
@@ -305,7 +311,7 @@ export default function ProjectDetailScreen({ navigation, route }) {
 
           {project.can_pledge ? (
             <Button
-              title="Tài trợ dự án"
+              title="Cam kết tài trợ"
               icon="heart"
               onPress={() => goDonate()}
               style={{ marginTop: 10 }}
@@ -313,6 +319,40 @@ export default function ProjectDetailScreen({ navigation, route }) {
           ) : donateMessage ? (
             <View style={{ backgroundColor: colors.amberSoft, borderRadius: 10, padding: 10, marginTop: 10 }}>
               <Text style={{ fontSize: 12, color: colors.amber }}>{donateMessage}</Text>
+            </View>
+          ) : null}
+
+          {myPledge ? (
+            <View style={{ backgroundColor: colors.slateSoft, borderRadius: 10, padding: 10, marginTop: 8 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 12, color: colors.muted }}>Cam kết của bạn</Text>
+                <Badge
+                  label={pledgeStatusVi[myPledge.status] || myPledge.status}
+                  tone={myPledge.status === 'paid' ? 'emerald' : myPledge.status === 'payment_due' ? 'amber' : 'indigo'}
+                />
+              </View>
+              <Text style={{ fontSize: 14, fontWeight: '800', marginTop: 4 }}>{vnd(myPledge.amount)}</Text>
+              {myPledge.status === 'payment_due' ? (
+                <>
+                  <Text style={{ fontSize: 11, color: colors.muted, marginTop: 2 }}>
+                    Hạn thanh toán {formatDate(myPledge.payment_due_at || project.payment?.deadline)}. Quá hạn bị trừ 10
+                    điểm tín nhiệm.
+                  </Text>
+                  {myPledge.payment_url ? (
+                    <Button
+                      title="Thanh toán qua VNPay"
+                      onPress={() =>
+                        Linking.openURL(myPledge.payment_url).catch(() => toast('Không mở được cổng thanh toán.', 'error'))
+                      }
+                      style={{ marginTop: 8 }}
+                    />
+                  ) : null}
+                </>
+              ) : myPledge.status === 'committed' ? (
+                <Text style={{ fontSize: 11, color: colors.muted, marginTop: 2 }}>
+                  Bạn chưa cần thanh toán. Hệ thống sẽ thông báo khi dự án đạt ngưỡng thành công.
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -324,6 +364,20 @@ export default function ProjectDetailScreen({ navigation, route }) {
           <Text style={{ fontSize: 12, color: '#9a3412', lineHeight: 18, marginTop: 4 }}>
             Chủ dự án bị khóa tài khoản nên các thao tác quản lý, cập nhật tiến độ, nhận tài trợ và giải ngân đang tạm khóa.
             Dự án sẽ hoạt động trở lại khi quản trị viên mở khóa tài khoản chủ dự án.
+          </Text>
+        </Card>
+      ) : null}
+
+      {project.status === 'payment_collection' ? (
+        <Card style={{ padding: 14, marginBottom: 12, borderColor: '#bae6fd', backgroundColor: '#f0f9ff' }}>
+          <Text style={{ fontWeight: '800', color: '#075985' }}>💳 Dự án đã thành công — đang nhận tiền</Text>
+          <Text style={{ fontSize: 12, color: '#075985', lineHeight: 18, marginTop: 4 }}>
+            Hạn thanh toán {formatDate(project.payment?.deadline)} · Đã thu {vnd(project.paid_amount)} /{' '}
+            {vnd(project.committed_amount)} cam kết.
+          </Text>
+          <Text style={{ fontSize: 11, color: '#0369a1', marginTop: 4 }}>
+            Nhà tài trợ có 5 ngày để thanh toán, được nhắc sau 2 ngày. Quá hạn bị trừ 10 điểm tín nhiệm; dưới 50 điểm
+            tài khoản bị khóa.
           </Text>
         </Card>
       ) : null}
@@ -395,7 +449,7 @@ export default function ProjectDetailScreen({ navigation, route }) {
         <View>
           <Card style={{ padding: 14 }}>
             <Text style={{ fontWeight: '800', marginBottom: 6 }}>Về chiến dịch</Text>
-            <Text style={{ fontSize: 13, color: '#334155', lineHeight: 20 }}>{project.description}</Text>
+            <Text style={{ fontSize: 13, color: '#334155', lineHeight: 20 }}>{stripHtml(project.description)}</Text>
           </Card>
           <SectionHeader title="Cập nhật từ chủ dự án" subtitle={`${project.updates?.length || 0} bản tin`} />
           {(project.updates || []).length === 0 ? (
@@ -407,7 +461,7 @@ export default function ProjectDetailScreen({ navigation, route }) {
                 <Text style={{ fontSize: 10, color: colors.soft, marginTop: 2 }}>
                   {u.author_name || 'Chủ dự án'} · {timeAgo(u.created_at)}
                 </Text>
-                <Text style={{ fontSize: 13, color: '#334155', marginTop: 6, lineHeight: 19 }}>{u.content}</Text>
+                <Text style={{ fontSize: 13, color: '#334155', marginTop: 6, lineHeight: 19 }}>{stripHtml(u.content)}</Text>
                 <ContentImages images={asArray(u.image_urls)} />
               </Card>
             ))

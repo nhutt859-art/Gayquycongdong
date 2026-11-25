@@ -5,108 +5,77 @@ import { pool, withTransaction } from '../db.js';
  * `trust_events`. `users.trust_score` chỉ là bản tổng hợp được cập nhật lại
  * sau mỗi sự kiện để các truy vấn danh sách/AI không phải join bảng sự kiện.
  *
- * Quy tắc:
- *   - Nền 60 điểm.
- *   - Danh tính (email + KYC + hồ sơ đầy đủ): tối đa +15.
- *   - Thâm niên: +1 mỗi 30 ngày, tối đa +10.
- *   - Tài trợ thành công: +1 mỗi khoản, tối đa +10.
- *   - Chủ dự án hoàn thành chiến dịch: +5 mỗi dự án, tối đa +15.
- *   - Cập nhật tiến độ đúng hạn: +2 mỗi bản tin, tối đa +10.
+ * Quy tắc mới:
+ *   - Nền 0 điểm.
+ *   - Xác thực email: +60.
+ *   - Hoàn thiện hồ sơ (ảnh đại diện + số điện thoại): +15.
+ *   - Xác thực KYC: +25.
+ *   - Tài trợ đã thanh toán: +0,5 mỗi dự án, tối đa 5 điểm/tháng.
+ *   - Trả tiền muộn: -10.
  *   - Vi phạm do admin xác nhận: -10…-30 mỗi báo cáo.
  *   - Gian lận được xác nhận: -30 (kèm khóa tài khoản nếu là người dùng).
- *   - Điều chỉnh thủ công của admin và điểm kế thừa: không giới hạn.
+ *   - Điều chỉnh thủ công của admin: không giới hạn.
  *
- * Điểm cuối cùng luôn được kẹp trong khoảng 0…100. Các mốc vượt trần vẫn
- * được lưu thành sự kiện để giữ bằng chứng; trần chỉ áp dụng lúc tổng hợp.
+ * Điểm cuối cùng luôn được kẹp trong khoảng 0…100. Mốc 100 là điều kiện tạo
+ * dự án; mốc 90 là điều kiện được mời làm cộng tác viên.
  */
 
-export const TRUST_BASE_SCORE = 60;
+export const TRUST_BASE_SCORE = 0;
 
 export const TRUST_CATEGORIES = {
   identity: {
     label: 'Xác thực & hồ sơ',
-    cap: 15,
-    description: 'Email, KYC, ảnh đại diện và số điện thoại.',
-  },
-  tenure: {
-    label: 'Thâm niên',
-    cap: 10,
-    description: 'Tự động cộng 1 điểm mỗi 30 ngày kể từ khi tạo tài khoản.',
+    cap: 100,
+    description: 'Email (+60), hồ sơ (+15) và KYC (+25).',
   },
   backing: {
     label: 'Tài trợ',
-    cap: 10,
-    description: 'Mỗi khoản tài trợ đã thanh toán thành công.',
-  },
-  owner: {
-    label: 'Chủ dự án',
-    cap: 15,
-    description: 'Mỗi chiến dịch do bạn sở hữu hoàn thành thành công.',
-  },
-  updates: {
-    label: 'Cập nhật tiến độ',
-    cap: 10,
-    description: 'Bản tin tiến độ được đăng đúng hạn của chiến dịch.',
+    cap: null,
+    monthlyCap: 5,
+    description: 'Mỗi dự án đã thanh toán cộng 0,5 điểm, tối đa 5 điểm/tháng.',
   },
   penalty: {
     label: 'Vi phạm',
     cap: null,
-    description: 'Báo cáo vi phạm hoặc gian lận đã được quản trị viên xác nhận.',
+    description: 'Thanh toán muộn, báo cáo vi phạm hoặc gian lận đã được xác nhận.',
   },
   admin: {
     label: 'Điều chỉnh của quản trị viên',
     cap: null,
     description: 'Điều chỉnh thủ công kèm lý do và nhật ký kiểm toán.',
   },
-  legacy: {
-    label: 'Điểm kế thừa',
-    cap: null,
-    description: 'Chênh lệch được bảo toàn một lần khi chuyển sang tính theo bằng chứng.',
-  },
 };
 
 export const TRUST_REASONS = {
   email_verified: {
     category: 'identity',
-    delta: 5,
+    delta: 60,
     label: 'Xác thực email',
     description: 'Email đã được xác thực thành công.',
   },
-  kyc_verified: {
-    category: 'identity',
-    delta: 5,
-    label: 'Xác thực danh tính (KYC)',
-    description: 'Hồ sơ CCCD/hộ chiếu đã được xác thực.',
-  },
   profile_completed: {
     category: 'identity',
-    delta: 5,
+    delta: 15,
     label: 'Hoàn thiện hồ sơ',
     description: 'Đã có ảnh đại diện và số điện thoại hợp lệ.',
   },
-  account_age: {
-    category: 'tenure',
-    delta: 1,
-    label: 'Thâm niên tài khoản',
-    description: 'Tự động cộng 1 điểm cho mỗi 30 ngày hoạt động.',
+  kyc_verified: {
+    category: 'identity',
+    delta: 25,
+    label: 'Xác thực danh tính (KYC)',
+    description: 'Hồ sơ CCCD/hộ chiếu đã được xác thực.',
   },
   pledge_paid: {
     category: 'backing',
-    delta: 1,
-    label: 'Tài trợ thành công',
-    description: 'Một khoản tài trợ đã được thanh toán thành công.',
+    delta: 0.5,
+    label: 'Tài trợ đã thanh toán',
+    description: 'Một khoản cam kết đã được thanh toán thành công.',
   },
-  campaign_completed: {
-    category: 'owner',
-    delta: 5,
-    label: 'Hoàn thành chiến dịch',
-    description: 'Chiến dịch do bạn sở hữu đã đạt mục tiêu.',
-  },
-  progress_update_on_time: {
-    category: 'updates',
-    delta: 2,
-    label: 'Cập nhật tiến độ đúng hạn',
-    description: 'Bản tin tiến độ được đăng trong thời gian chiến dịch.',
+  payment_late: {
+    category: 'penalty',
+    delta: -10,
+    label: 'Thanh toán quá hạn',
+    description: 'Không thanh toán cam kết trong thời hạn 5 ngày.',
   },
   report_violation: {
     category: 'penalty',
@@ -126,16 +95,14 @@ export const TRUST_REASONS = {
     label: 'Điều chỉnh của quản trị viên',
     description: 'Quản trị viên điều chỉnh điểm kèm lý do.',
   },
-  legacy_adjustment: {
-    category: 'legacy',
-    delta: 0,
-    label: 'Điểm kế thừa',
-    description: 'Bảo toàn điểm tín nhiệm trước khi chuyển sang tính theo bằng chứng.',
-  },
 };
 
 const CATEGORY_KEYS = Object.keys(TRUST_CATEGORIES);
 const REASON_KEYS = Object.keys(TRUST_REASONS);
+
+/** Số sự kiện tài trợ tối đa được cộng điểm trong một tháng. */
+export const PLEDGE_EVENTS_PER_MONTH = 10;
+export const PLEDGE_POINTS_PER_MONTH = 5;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -159,6 +126,7 @@ function buildBreakdown(rows) {
       label: meta.label,
       description: meta.description,
       cap: meta.cap,
+      monthly_cap: meta.monthlyCap ?? null,
       raw,
       applied,
       count: Number(row?.events || 0),
@@ -179,19 +147,44 @@ function scoreFromRows(rows) {
 
 export function trustLevel(score) {
   const value = num(score);
+  if (value >= 100) {
+    return {
+      key: 'excellent',
+      label: 'Rất cao',
+      tone: 'emerald',
+      description: 'Đủ điều kiện tạo dự án và mời cộng tác viên.',
+    };
+  }
   if (value >= 90) {
-    return { key: 'excellent', label: 'Rất cao', tone: 'emerald', description: 'Hồ sơ có nhiều bằng chứng đáng tin cậy.' };
+    return {
+      key: 'high',
+      label: 'Cao',
+      tone: 'emerald',
+      description: 'Đủ điều kiện làm cộng tác viên; cần thêm điểm để tạo dự án.',
+    };
   }
   if (value >= 75) {
-    return { key: 'high', label: 'Cao', tone: 'emerald', description: 'Hồ sơ đáng tin cậy, nên tiếp tục duy trì hoạt động tốt.' };
+    return {
+      key: 'good',
+      label: 'Khá',
+      tone: 'blue',
+      description: 'Hồ sơ đáng tin cậy nhưng chưa đủ 90 điểm để cộng tác.',
+    };
   }
-  if (value >= 60) {
-    return { key: 'good', label: 'Khá', tone: 'blue', description: 'Điểm ở mức nền; hãy bổ sung xác thực và hoạt động để tăng điểm.' };
+  if (value >= 50) {
+    return {
+      key: 'medium',
+      label: 'Trung bình',
+      tone: 'amber',
+      description: 'Cần bổ sung xác thực hoặc tài trợ để tăng điểm.',
+    };
   }
-  if (value >= 40) {
-    return { key: 'medium', label: 'Trung bình', tone: 'amber', description: 'Cần cải thiện bằng chứng xác thực và lịch sử hoạt động.' };
-  }
-  return { key: 'low', label: 'Thấp', tone: 'red', description: 'Điểm thấp do vi phạm hoặc thiếu bằng chứng xác thực.' };
+  return {
+    key: 'low',
+    label: 'Thấp',
+    tone: 'red',
+    description: 'Điểm thấp do vi phạm hoặc thiếu bằng chứng xác thực.',
+  };
 }
 
 async function writeScore(db, userId, rows) {
@@ -224,6 +217,8 @@ export async function recomputeUserTrustScore(db, userId) {
  *
  * `upsert: true` dùng cho các sự kiện admin có thể sửa (ví dụ mức phạt báo
  * cáo); khi đó sự kiện cũ được cập nhật thay vì bỏ qua.
+ *
+ * Riêng `pledge_paid` bị giới hạn 10 sự kiện/tháng (tương đương 5 điểm).
  */
 export async function applyTrustEvent(db, input) {
   if (!db || db === pool) {
@@ -237,7 +232,9 @@ export async function applyTrustEvent(db, input) {
   const userId = input.userId;
   if (!userId) throw new Error('applyTrustEvent cần userId.');
 
-  const delta = clamp(num(input.delta === undefined ? meta.delta : input.delta), -50, 50);
+  // Email xác thực cộng 60 điểm nên không được kẹp ở ±50. Giới hạn ±100 đủ
+  // chặn dữ liệu bất thường mà vẫn giữ nguyên các mốc nghiệp vụ (+60/+25/-30).
+  const delta = clamp(num(input.delta === undefined ? meta.delta : input.delta), -100, 100);
   if (delta === 0) throw new Error('Mức thay đổi điểm tín nhiệm phải khác 0.');
 
   const category = input.category || meta.category;
@@ -248,6 +245,33 @@ export async function applyTrustEvent(db, input) {
   const source = String(input.source || 'system').slice(0, 20);
   const createdBy = input.createdBy || null;
   const createdAt = input.createdAt ? new Date(input.createdAt) : null;
+
+  // Nếu sự kiện đã tồn tại thì trả về nguyên trạng, không kiểm tra hạn mức.
+  const existed = await db.query(
+    `select * from trust_events
+      where user_id = $1 and reason = $2 and reference_id = $3`,
+    [userId, reason, referenceId],
+  );
+  if (existed.rowCount && !input.upsert) {
+    const state = await recomputeUserTrustScore(db, userId);
+    return { applied: false, event: existed.rows[0], ...state };
+  }
+
+  if (reason === 'pledge_paid' && !input.upsert) {
+    const month = createdAt || new Date();
+    const count = await db.query(
+      `select count(*)::int as total
+         from trust_events
+        where user_id = $1 and reason = 'pledge_paid'
+          and created_at >= date_trunc('month', $2::timestamptz)
+          and created_at < date_trunc('month', $2::timestamptz) + interval '1 month'`,
+      [userId, month.toISOString()],
+    );
+    if (Number(count.rows[0]?.total || 0) >= PLEDGE_EVENTS_PER_MONTH) {
+      const state = await recomputeUserTrustScore(db, userId);
+      return { applied: false, event: null, skipped: 'monthly_cap', ...state };
+    }
+  }
 
   const insert = await db.query(
     `insert into trust_events
@@ -273,56 +297,13 @@ export async function applyTrustEvent(db, input) {
 }
 
 /**
- * Cộng các mốc thâm niên còn thiếu (1 điểm/30 ngày, tối đa 10 mốc).
- */
-export async function ensureTenureEvents(db, userId) {
-  const run = async (client) => {
-    const inserted = await client.query(
-      `insert into trust_events
-         (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select u.id, 'tenure', 1, 'account_age',
-              'month-' || gs.month,
-              'Thâm niên tài khoản tháng ' || gs.month,
-              'system',
-              least(now(), u.created_at + (gs.month * interval '30 days'))
-         from users u
-         cross join lateral generate_series(
-           1,
-           least(10, floor(extract(epoch from (now() - u.created_at)) / 86400 / 30)::int)
-         ) as gs(month)
-        where u.id = $1
-       on conflict (user_id, reason, reference_id) do nothing
-       returning id`,
-      [userId],
-    );
-    if (!inserted.rowCount) return { applied: 0, ...(await recomputeUserTrustScore(client, userId)) };
-    return { applied: inserted.rowCount, ...(await recomputeUserTrustScore(client, userId)) };
-  };
-  return !db || db === pool ? withTransaction(run) : run(db);
-}
-
-/**
- * Đồng bộ định kỳ cho toàn bộ người dùng: bổ sung các mốc thâm niên còn thiếu
- * rồi tính lại điểm tổng hợp từ sự kiện. Idempotent, dùng cho scheduler và
- * script vận hành.
+ * Đồng bộ định kỳ: tính lại điểm tổng hợp từ sự kiện. Mô hình mới không còn
+ * điểm thâm niên nên hàm chỉ còn nhiệm vụ tổng hợp lại `users.trust_score`.
  */
 export async function syncTrustMetrics(db = pool) {
   const run = async (client) => {
-    const inserted = await client.query(
-      `insert into trust_events
-         (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select u.id, 'tenure', 1, 'account_age', 'month-' || gs.month,
-              'Thâm niên tài khoản tháng ' || gs.month, 'system',
-              least(now(), u.created_at + (gs.month * interval '30 days'))
-         from users u
-         cross join lateral generate_series(
-           1,
-           least(10, floor(extract(epoch from (now() - u.created_at)) / 86400 / 30)::int)
-         ) as gs(month)
-       on conflict (user_id, reason, reference_id) do nothing`,
-    );
     const users = await recomputeTrustScores(client);
-    return { tenure_events: inserted.rowCount, users };
+    return { tenure_events: 0, users };
   };
   return !db || db === pool ? withTransaction(run) : run(db);
 }
@@ -334,15 +315,10 @@ function aggregateSql() {
   ).join(',\n         ');
   const capped = [
     `least(${TRUST_CATEGORIES.identity.cap}, identity)`,
-    `least(${TRUST_CATEGORIES.tenure.cap}, tenure)`,
-    `least(${TRUST_CATEGORIES.backing.cap}, backing)`,
-    `least(${TRUST_CATEGORIES.owner.cap}, owner)`,
-    `least(${TRUST_CATEGORIES.updates.cap}, updates)`,
+    'backing',
     'penalty',
     'admin',
-    'legacy',
   ].join(' + ');
-  const evidenceCapped = capped.replace(' + legacy', '');
   return {
     grouped: `
       select u.id,
@@ -350,9 +326,7 @@ function aggregateSql() {
         from users u
         left join trust_events e on e.user_id = u.id
        group by u.id`,
-    evidenceCapped,
     scoreExpr: `greatest(0, least(100, ${TRUST_BASE_SCORE} + ${capped}))`,
-    evidenceExpr: `greatest(0, least(100, ${TRUST_BASE_SCORE} + ${evidenceCapped}))`,
   };
 }
 
@@ -374,33 +348,8 @@ export async function recomputeTrustScores(db) {
 }
 
 /**
- * Bảo toàn điểm hiện tại bằng một sự kiện legacy duy nhất cho mỗi người dùng.
- * Chạy sau backfill để dữ liệu seed/demo giữ nguyên điểm đang trình bày.
- */
-export async function preserveTrustScores(db) {
-  const { grouped, evidenceExpr } = aggregateSql();
-  const { rows } = await db.query(
-    `with grouped as (${grouped}),
-     evidence as (
-       select u.id, u.trust_score, ${evidenceExpr} as evidence_score
-         from users u join grouped g on g.id = u.id
-     )
-     insert into trust_events
-       (user_id, category, delta, reason, reference_id, note, source, created_at)
-     select id, 'legacy', trust_score - evidence_score, 'legacy_adjustment', 'initial',
-            'Bảo toàn điểm tín nhiệm trước khi chuyển sang tính theo bằng chứng',
-            'migration', now()
-       from evidence
-      where trust_score <> evidence_score
-     on conflict (user_id, reason, reference_id) do nothing
-     returning id`,
-  );
-  return rows.length;
-}
-
-/**
  * Sinh sự kiện từ bằng chứng sẵn có trong database: email, KYC, hồ sơ,
- * tài trợ, chiến dịch hoàn thành, cập nhật đúng hạn, vi phạm và gian lận.
+ * tài trợ đã thanh toán, thanh toán muộn, vi phạm và gian lận.
  * Idempotent — có thể chạy nhiều lần.
  */
 export async function backfillTrustEvents(db) {
@@ -411,81 +360,71 @@ export async function backfillTrustEvents(db) {
       'email_verified',
       `insert into trust_events
          (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select id, 'identity', 5, 'email_verified', 'once', 'Xác thực email', 'migration',
+       select id, 'identity', 60, 'email_verified', 'once', 'Xác thực email', 'migration',
               email_verified_at
          from users
         where email_verified_at is not null
-       on conflict (user_id, reason, reference_id) do nothing`,
-    ],
-    [
-      'kyc_verified',
-      `insert into trust_events
-         (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select id, 'identity', 5, 'kyc_verified', 'once', 'Xác thực danh tính (KYC)', 'migration',
-              coalesce(kyc_verified_at, updated_at)
-         from users
-        where kyc_status = 'verified'
-       on conflict (user_id, reason, reference_id) do nothing`,
+       on conflict (user_id, reason, reference_id) do update
+         set delta = excluded.delta, category = excluded.category, note = excluded.note`,
     ],
     [
       'profile_completed',
       `insert into trust_events
          (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select id, 'identity', 5, 'profile_completed', 'once',
+       select id, 'identity', 15, 'profile_completed', 'once',
               'Hoàn thiện hồ sơ (ảnh đại diện + số điện thoại)', 'migration',
               coalesce(updated_at, created_at)
          from users
         where phone is not null and btrim(phone) <> ''
           and avatar_url is not null and btrim(avatar_url) <> ''
-       on conflict (user_id, reason, reference_id) do nothing`,
+       on conflict (user_id, reason, reference_id) do update
+         set delta = excluded.delta, category = excluded.category, note = excluded.note`,
     ],
     [
-      'tenure',
+      'kyc_verified',
       `insert into trust_events
          (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select u.id, 'tenure', 1, 'account_age', 'month-' || gs.month,
-              'Thâm niên tài khoản tháng ' || gs.month, 'migration',
-              least(now(), u.created_at + (gs.month * interval '30 days'))
-         from users u
-         cross join lateral generate_series(
-           1,
-           least(10, floor(extract(epoch from (now() - u.created_at)) / 86400 / 30)::int)
-         ) as gs(month)
-       on conflict (user_id, reason, reference_id) do nothing`,
+       select id, 'identity', 25, 'kyc_verified', 'once', 'Xác thực danh tính (KYC)', 'migration',
+              coalesce(kyc_verified_at, updated_at)
+         from users
+        where kyc_status = 'verified'
+       on conflict (user_id, reason, reference_id) do update
+         set delta = excluded.delta, category = excluded.category, note = excluded.note`,
     ],
     [
       'pledge_paid',
+      `with candidates as (
+         select pl.backer_id,
+                pl.id,
+                p.title,
+                coalesce(pl.paid_at, pl.updated_at, pl.created_at) as paid_at,
+                row_number() over (
+                  partition by pl.backer_id, date_trunc('month', coalesce(pl.paid_at, pl.updated_at, pl.created_at))
+                  order by coalesce(pl.paid_at, pl.updated_at, pl.created_at), pl.id
+                ) as month_rank
+           from pledges pl
+           join projects p on p.id = pl.project_id
+          where pl.status = 'paid'
+       )
+       insert into trust_events
+         (user_id, category, delta, reason, reference_id, note, source, created_at)
+       select backer_id, 'backing', 0.5, 'pledge_paid', id::text,
+              'Tài trợ cho dự án “' || title || '”', 'migration', paid_at
+         from candidates
+        where month_rank <= ${PLEDGE_EVENTS_PER_MONTH}
+       on conflict (user_id, reason, reference_id) do update
+         set delta = excluded.delta, category = excluded.category, note = excluded.note`,
+    ],
+    [
+      'payment_late',
       `insert into trust_events
          (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select pl.backer_id, 'backing', 1, 'pledge_paid', pl.id::text,
-              'Tài trợ cho dự án “' || p.title || '”', 'migration',
-              coalesce(pl.updated_at, pl.created_at)
+       select pl.backer_id, 'penalty', -10, 'payment_late', 'late-' || pl.id,
+              'Thanh toán muộn cho dự án “' || p.title || '”', 'migration',
+              coalesce(pl.defaulted_at, pl.updated_at)
          from pledges pl
          join projects p on p.id = pl.project_id
-        where pl.status = 'paid'
-       on conflict (user_id, reason, reference_id) do nothing`,
-    ],
-    [
-      'campaign_completed',
-      `insert into trust_events
-         (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select p.owner_id, 'owner', 5, 'campaign_completed', p.id::text,
-              'Hoàn thành chiến dịch “' || p.title || '”', 'migration',
-              coalesce(p.completed_at, p.updated_at)
-         from projects p
-        where p.status in ('successful', 'awaiting_disbursement', 'disbursed', 'in_progress')
-       on conflict (user_id, reason, reference_id) do nothing`,
-    ],
-    [
-      'progress_update_on_time',
-      `insert into trust_events
-         (user_id, category, delta, reason, reference_id, note, source, created_at)
-       select p.owner_id, 'updates', 2, 'progress_update_on_time', pu.id::text,
-              'Cập nhật “' || pu.title || '” đúng hạn', 'migration', pu.created_at
-         from project_updates pu
-         join projects p on p.id = pu.project_id
-        where pu.created_at < (p.end_date + interval '1 day')
-          and p.status in ('active', 'successful', 'awaiting_disbursement', 'disbursed', 'in_progress')
+        where pl.status = 'defaulted'
        on conflict (user_id, reason, reference_id) do nothing`,
     ],
     [
@@ -543,98 +482,59 @@ export async function backfillTrustEvents(db) {
   return result;
 }
 
-function buildActions(user, breakdown, reasonCounts) {
+function buildActions(user, breakdown, reasonCounts, monthlyPledgePoints = 0) {
   const byCategory = Object.fromEntries(breakdown.map((item) => [item.key, item]));
   const byReason = Object.fromEntries(reasonCounts.map((row) => [row.reason, row]));
   const done = (reason) => Number(byReason[reason]?.total || 0) > 0;
 
   const identityPoints = byCategory.identity?.applied || 0;
-  const backingPoints = byCategory.backing?.applied || 0;
-  const ownerPoints = byCategory.owner?.applied || 0;
-  const updatePoints = byCategory.updates?.applied || 0;
-  const tenurePoints = byCategory.tenure?.applied || 0;
+  const monthlyPoints = num(monthlyPledgePoints);
 
   return [
     {
       key: 'email_verified',
       label: 'Xác thực email',
-      description: 'Cộng ngay 5 điểm khi email được xác thực.',
-      points: 5,
+      description: 'Cộng ngay 60 điểm khi email được xác thực.',
+      points: 60,
       category: 'identity',
       done: Boolean(user.email_verified_at) || done('email_verified'),
       available: !user.email_verified_at,
       automatic: false,
     },
     {
-      key: 'kyc_verified',
-      label: 'Xác thực danh tính (KYC)',
-      description: 'Gửi hồ sơ CCCD/hộ chiếu và xác thực email KYC để cộng 5 điểm.',
-      points: 5,
-      category: 'identity',
-      done: user.kyc_status === 'verified' || done('kyc_verified'),
-      available: user.kyc_status !== 'verified',
-      automatic: false,
-    },
-    {
       key: 'profile_completed',
       label: 'Hoàn thiện hồ sơ',
-      description: 'Thêm ảnh đại diện và số điện thoại để cộng 5 điểm.',
-      points: 5,
+      description: 'Thêm ảnh đại diện và số điện thoại để cộng 15 điểm.',
+      points: 15,
       category: 'identity',
       done: Boolean(user.phone && user.avatar_url) || done('profile_completed'),
       available: !(user.phone && user.avatar_url),
       automatic: false,
     },
     {
-      key: 'account_age',
-      label: 'Thâm niên tài khoản',
-      description: 'Tự động cộng 1 điểm mỗi 30 ngày, tối đa 10 điểm.',
-      points: 1,
-      category: 'tenure',
-      current: tenurePoints,
-      cap: TRUST_CATEGORIES.tenure.cap,
-      done: tenurePoints >= TRUST_CATEGORIES.tenure.cap,
-      available: tenurePoints < TRUST_CATEGORIES.tenure.cap,
-      automatic: true,
+      key: 'kyc_verified',
+      label: 'Xác thực danh tính (KYC)',
+      description: 'Gửi hồ sơ CCCD/hộ chiếu và xác thực email KYC để cộng 25 điểm.',
+      points: 25,
+      category: 'identity',
+      done: user.kyc_status === 'verified' || done('kyc_verified'),
+      available: user.kyc_status !== 'verified',
+      automatic: false,
     },
     {
       key: 'pledge_paid',
-      label: 'Tài trợ thành công',
-      description: 'Mỗi khoản tài trợ đã thanh toán cộng 1 điểm, tối đa 10 điểm.',
-      points: 1,
+      label: 'Tài trợ đã thanh toán',
+      description: 'Mỗi dự án đã thanh toán cộng 0,5 điểm, tối đa 5 điểm/tháng.',
+      points: 0.5,
       category: 'backing',
-      current: backingPoints,
-      cap: TRUST_CATEGORIES.backing.cap,
-      done: backingPoints >= TRUST_CATEGORIES.backing.cap,
-      available: backingPoints < TRUST_CATEGORIES.backing.cap,
-      automatic: false,
-    },
-    {
-      key: 'campaign_completed',
-      label: 'Hoàn thành chiến dịch',
-      description: 'Mỗi chiến dịch do bạn sở hữu đạt mục tiêu cộng 5 điểm, tối đa 15 điểm.',
-      points: 5,
-      category: 'owner',
-      current: ownerPoints,
-      cap: TRUST_CATEGORIES.owner.cap,
-      done: ownerPoints >= TRUST_CATEGORIES.owner.cap,
-      available: ownerPoints < TRUST_CATEGORIES.owner.cap,
-      automatic: false,
-    },
-    {
-      key: 'progress_update_on_time',
-      label: 'Cập nhật tiến độ đúng hạn',
-      description: 'Mỗi bản tin tiến độ đăng trước ngày kết thúc cộng 2 điểm, tối đa 10 điểm.',
-      points: 2,
-      category: 'updates',
-      current: updatePoints,
-      cap: TRUST_CATEGORIES.updates.cap,
-      done: updatePoints >= TRUST_CATEGORIES.updates.cap,
-      available: updatePoints < TRUST_CATEGORIES.updates.cap,
+      current: monthlyPoints,
+      cap: PLEDGE_POINTS_PER_MONTH,
+      done: monthlyPoints >= PLEDGE_POINTS_PER_MONTH,
+      available: monthlyPoints < PLEDGE_POINTS_PER_MONTH,
       automatic: false,
     },
   ].filter((action) => {
-    // Danh tính đã đủ 15 điểm thì không cần hiển thị thêm mục đã hoàn thành.
+    // Khi đã đủ 100 điểm xác thực, không cần hiển thị lại các mục đã hoàn thành.
     if (action.category === 'identity' && identityPoints >= TRUST_CATEGORIES.identity.cap) return false;
     return true;
   });
@@ -645,8 +545,6 @@ function buildActions(user, breakdown, reasonCounts) {
  * để tăng điểm. Được dùng cho cả trang cá nhân và trang quản trị.
  */
 export async function getTrustDetail(db, userId, { eventLimit = 30, includeActor = false } = {}) {
-  await ensureTenureEvents(db, userId);
-
   const userResult = await db.query(
     `select id, full_name, email, phone, avatar_url, role, kyc_status, status,
             trust_score, email_verified_at, created_at
@@ -680,6 +578,14 @@ export async function getTrustDetail(db, userId, { eventLimit = 30, includeActor
        from trust_events where user_id = $1`,
     [userId],
   );
+  const monthly = await db.query(
+    `select coalesce(sum(delta), 0) as total
+       from trust_events
+      where user_id = $1 and reason = 'pledge_paid'
+        and created_at >= date_trunc('month', now())
+        and created_at < date_trunc('month', now()) + interval '1 month'`,
+    [userId],
+  );
 
   const level = trustLevel(state.score);
   return {
@@ -702,7 +608,7 @@ export async function getTrustDetail(db, userId, { eventLimit = 30, includeActor
     base_score: TRUST_BASE_SCORE,
     level,
     breakdown: state.breakdown,
-    actions: buildActions(user, state.breakdown, reasonCounts.rows),
+    actions: buildActions(user, state.breakdown, reasonCounts.rows, monthly.rows[0]?.total),
     events: events.rows.map((event) => ({
       ...event,
       delta: num(event.delta),
@@ -714,6 +620,10 @@ export async function getTrustDetail(db, userId, { eventLimit = 30, includeActor
     totals: {
       events: Number(totals.rows[0]?.total_events || 0),
       delta: num(totals.rows[0]?.total),
+    },
+    monthly: {
+      pledge_points: num(monthly.rows[0]?.total),
+      pledge_cap: PLEDGE_POINTS_PER_MONTH,
     },
   };
 }

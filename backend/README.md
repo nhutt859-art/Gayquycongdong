@@ -102,7 +102,7 @@ Bạn tự tạo project và tự dán connection string vào `.env`; không c�
 
    `db:seed:realistic -- --apply` nạp 200 dự án, ~1.240 người dùng và hàng nghìn giao dịch; giữ lại tài khoản admin thật. `--dry-run` chỉ kiểm tra tính nhất quán, không ghi database.
 
-   > Nâng cấp database cũ: chạy `npm run db:migrate-trust` rồi `npm run trust:recompute -- --preserve` để tạo bằng chứng tín nhiệm và giữ nguyên điểm đang hiển thị.
+   > Nâng cấp database cũ: chạy `npm run db:migrate-trust` rồi `npm run trust:recompute` để tạo bằng chứng tín nhiệm và tính lại điểm theo mô hình hiện tại.
 
    > ⚠️ `db:setup` **DROP toàn bộ 18 bảng** trong schema `public` rồi tạo lại. Chỉ chạy trên database đồ án, không chạy trên dữ liệu thật.
 
@@ -159,6 +159,7 @@ Sau đó vẫn chạy `npm run db:check` → `npm run db:setup` → `npm run dev
 
 - Đăng ký mới tạo tài khoản **chưa xác thực**; backend gửi liên kết `${APP_URL}/xac-thuc-email?token=...`. Mật khẩu tối thiểu **8 ký tự**.
 - `POST /auth/register` kiểm tra email trước khi tạo: email chưa từng đăng ký thì tạo tài khoản và trả `201` với thông báo **đăng ký thành công**; email đã tồn tại thì trả `409` kèm `details.code = EMAIL_EXISTS` và thông báo **email đã tồn tại**.
+- `POST /auth/login` trả `401` kèm `details.code = EMAIL_NOT_FOUND` và thông báo **email chưa có tài khoản** khi email chưa từng đăng ký; sai mật khẩu vẫn trả thông báo chung **email hoặc mật khẩu không đúng**.
 - Chưa xác thực email thì `POST /auth/login` trả `403` với `details.code = EMAIL_NOT_VERIFIED`.
 - Quên mật khẩu gửi **mã OTP 6 chữ số** qua email. Người dùng nhập OTP để xác nhận (`POST /auth/verify-reset-code`), sau đó giao diện chuyển sang bước đặt mật khẩu mới. Mã hết hạn sau 60 phút.
 - Token chỉ lưu dạng SHA-256, dùng một lần. Đặt lại mật khẩu tăng `users.token_version` nên mọi JWT cũ bị từ chối.
@@ -166,7 +167,7 @@ Sau đó vẫn chạy `npm run db:check` → `npm run db:setup` → `npm run dev
 - Kiểm tra nhanh cấu hình trên server: `GET /api/health/mail` → `{ ok, provider, from }`.
 - Kiểm tra API key + sender Brevo đã xác minh chưa: đặt `HEALTH_VERIFY_TOKEN`, rồi gọi `GET /api/health/mail?verify=1&token=<token>` → `{ verify: { sender_found, sender_verified, ... } }`. Nếu chưa đặt token, endpoint trả `403` để tránh người lạ gọi API nhà cung cấp email.
 - Các endpoint auth (`register`, `login`, `verify-email`, `resend-verification`, `forgot-password`, `verify-reset-code`, `reset-password`) có giới hạn tần suất theo IP và email (RAM, phù hợp 1 instance Render). Nếu chạy nhiều instance, thay bằng Redis/Upstash.
-- Đăng ký báo rõ email đã tồn tại hay chưa; quên mật khẩu và gửi lại xác thực vẫn trả thông báo trung tính để hạn chế dò tài khoản.
+- Đăng ký báo rõ email đã tồn tại hay chưa và đăng nhập báo rõ email chưa có tài khoản; quên mật khẩu và gửi lại xác thực vẫn trả thông báo trung tính để hạn chế dò tài khoản.
 
 > **Quan trọng khi deploy Render:** từ 26/09/2025, Render **free** chặn outbound SMTP cổng 25/465/587. Gmail SMTP sẽ timeout dù cấu hình đúng. Hãy dùng HTTP API (Brevo/Resend/SendGrid) — các dịch vụ này gửi qua HTTPS cổng 443.
 
@@ -244,9 +245,8 @@ Thứ tự ưu tiên khi không đặt `MAIL_PROVIDER`: `BREVO_API_KEY` → `RES
 | `npm run db:migrate-kyc-suspension` | Thêm hồ sơ KYC, trạng thái tạm ngưng dự án và cột liên quan vào DB cũ |
 | `npm run db:migrate-disbursement` | Thêm trạng thái “Đang triển khai”, ngày hoàn thành, người/ngày giải ngân; backfill dữ liệu cũ |
 | `npm run db:migrate-disbursement-statuses` | Thêm trạng thái “Chờ giải ngân” / “Đã giải ngân”; chuyển dữ liệu `successful` cũ sang trạng thái mới |
-| `npm run db:migrate-trust` | Thêm bảng `trust_events` và cột phạt báo cáo vào DB cũ (không xoá dữ liệu) |
+| `npm run db:migrate-trust` | Thêm bảng `trust_events` và cột phạt báo cáo vào DB cũ; dọn sự kiện tín nhiệm cũ không còn dùng |
 | `npm run trust:recompute` | Sinh sự kiện tín nhiệm từ bằng chứng sẵn có và tính lại điểm toàn bộ người dùng |
-| `npm run trust:recompute -- --preserve` | Như trên nhưng bảo toàn đúng điểm đang hiển thị bằng sự kiện `legacy_adjustment` (dùng một lần khi chuyển đổi) |
 | `npm run db:setup` | DROP + CREATE schema rồi seed cơ bản |
 | `npm run db:seed` | Chỉ nạp lại seed cơ bản (không DROP bảng) |
 | `npm run db:seed:realistic -- --dry-run` | Kiểm tra bộ dữ liệu 200 dự án trước khi ghi |
@@ -285,7 +285,7 @@ Tất cả dưới tiền tố `/api`. Route cần đăng nhập dùng header `A
 | Dự án công khai | `GET /projects`, `GET /projects/:id`, `GET /projects/:id/pledges` |
 | Tạo & quản lý dự án | `POST /projects`, `PATCH /projects/:id`, `POST /projects/:id/close` |
 | Tương tác | `POST /projects/:id/comments`, `POST /projects/:id/follow`, `DELETE /projects/:id/follow`, `POST /projects/:id/reports` |
-| Tài trợ | `POST /projects/:id/pledges` (ghi nhận tài trợ, kiểm tra rủi ro, ghi `transactions`) |
+| Tài trợ | `POST /projects/:id/pledges` (yêu cầu KYC đã xác thực, ghi nhận tài trợ, kiểm tra rủi ro, ghi `transactions`) |
 | Gói tri ân | `POST/PATCH/DELETE /projects/:id/rewards...` |
 | Cộng tác viên | `GET/POST/PATCH/DELETE /projects/:id/collaborators...` |
 | Giải ngân | `POST /projects/:id/payouts` |
@@ -324,8 +324,8 @@ Bộ dữ liệu `db:seed:realistic -- --apply` tạo 200 dự án với đủ t
 ## 9. Lưu ý phạm vi đồ án
 
 - Thanh toán được ghi nhận qua luồng nội bộ của hệ thống (không kết nối cổng thanh toán bên ngoài); mỗi giao dịch đều được chấm điểm rủi ro và lưu bằng chứng để quản trị viên xác minh.
-- KYC lưu ảnh CCCD/hộ chiếu do người dùng tải lên cùng thông tin nhập tay; chặn trùng số giấy tờ giữa các tài khoản và xác thực qua email liên hệ.
-- Dữ liệu lịch sử là dữ liệu tổng hợp có kiểm soát, không phải người dùng thật. Mô hình logistic regression học trên dữ liệu này (AUC 0.704, kiểm định chéo 5 fold) chỉ dùng để minh hoạ quy trình ra quyết định.
+- KYC lưu ảnh CCCD/hộ chiếu do người dùng tải lên cùng thông tin nhập tay; chặn trùng số giấy tờ giữa các tài khoản và xác thực qua email liên hệ. Chỉ tài khoản có `kyc_status = verified` mới được tạo dự án, tài trợ dự án và chấp nhận lời mời cộng tác.
+- Dữ liệu lịch sử là dữ liệu tổng hợp có kiểm soát, không phải người dùng thật. Mô hình logistic regression học trên dữ liệu này (AUC 0.716, kiểm định chéo 5 fold) chỉ dùng để minh hoạ quy trình ra quyết định.
 - Mô hình gian lận dựa trên bằng chứng độc lập và ngưỡng cảnh báo 60%; admin vẫn phải xác minh từng trường hợp, hệ thống không tự kết luận.
 - JWT lưu `localStorage`; đăng xuất chỉ xoá token phía client.
 - Không commit `.env` (đã có trong `.gitignore`).

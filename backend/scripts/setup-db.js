@@ -2,7 +2,7 @@ import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
-import { backfillTrustEvents, preserveTrustScores, recomputeTrustScores } from '../src/services/trust.js';
+import { backfillTrustEvents, recomputeTrustScores } from '../src/services/trust.js';
 
 const { Client } = pg;
 const seedOnly = process.argv.includes('--seed-only');
@@ -54,15 +54,14 @@ async function run() {
   await client.query(seed);
   console.log('✅ Seed xong.');
 
-  // Sinh bằng chứng tín nhiệm từ dữ liệu vừa nạp rồi bảo toàn điểm seed.
+  // Sinh bằng chứng tín nhiệm từ dữ liệu vừa nạp.
   console.log('🧮 Đang khởi tạo sự kiện tín nhiệm...');
   await client.query('BEGIN');
   const backfilled = await backfillTrustEvents(client);
-  const legacy = await preserveTrustScores(client);
   const updated = await recomputeTrustScores(client);
   await client.query('COMMIT');
   const totalEvents = Object.values(backfilled).reduce((sum, value) => sum + value, 0);
-  console.log(`✅ Tín nhiệm: ${totalEvents} sự kiện, ${legacy} điểm kế thừa, ${updated} tài khoản.`);
+  console.log(`✅ Tín nhiệm: ${totalEvents} sự kiện, ${updated} tài khoản.`);
 
   const counts = await client.query(`
     select

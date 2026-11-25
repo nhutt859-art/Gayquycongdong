@@ -10,7 +10,7 @@ import { notify, notifyAdmins } from '../services/notifications.js';
 import { lockAccount, unlockAccount } from '../services/account.js';
 import { getFraudModelInfo, getModelCard } from '../services/ai.js';
 import { applyTrustEvent, getTrustDetail } from '../services/trust.js';
-import { SUCCESS_STATUS_SQL, SUCCESS_STATUSES } from '../lib/project-status.js';
+import { SUCCESS_STATUS_SQL, PAYOUT_READY_STATUS_SQL, PAYOUT_READY_STATUSES } from '../lib/project-status.js';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -324,21 +324,19 @@ router.get(
     const { rows } = await query(
       `select t.id, t.amount, t.status, t.method, t.gateway_ref, t.created_at,
               t.processed_by, t.processed_at,
-              p.id as project_id, p.title as project_title, p.current_amount,
+              p.id as project_id, p.title as project_title, p.current_amount, p.paid_amount,
               p.status as project_status, p.end_date, p.completed_at,
               u.id as owner_id, u.full_name as owner_name, u.email as owner_email,
               a.full_name as processed_by_name,
               case
                 when t.status = 'pending'
-                 and p.status in (${SUCCESS_STATUS_SQL})
-                 and p.end_date <= current_date then true
+                 and p.status in (${PAYOUT_READY_STATUS_SQL}) then true
                 else false
               end as can_disburse,
               case
                 when t.status <> 'pending' then null
-                when p.status not in (${SUCCESS_STATUS_SQL}) then 'Dự án chưa hoàn thành.'
-                when p.end_date > current_date
-                  then 'Chờ tới ngày kết thúc ' || to_char(p.end_date, 'DD/MM/YYYY') || ' mới được giải ngân.'
+                when p.status not in (${PAYOUT_READY_STATUS_SQL})
+                  then 'Dự án chưa hoàn tất nhận tiền nên chưa thể giải ngân.'
                 else null
               end as block_reason
          from transactions t
@@ -354,6 +352,7 @@ router.get(
         ...r,
         amount: Number(r.amount),
         current_amount: Number(r.current_amount),
+        paid_amount: Number(r.paid_amount),
       })),
     });
   }),
@@ -376,14 +375,8 @@ router.post(
       if (row.status !== 'pending') {
         throw new ApiError(400, 'Yêu cầu giải ngân không ở trạng thái chờ duyệt.');
       }
-      if (!SUCCESS_STATUSES.includes(row.project_status)) {
-        throw new ApiError(400, 'Dự án chưa hoàn thành nên chưa thể giải ngân.');
-      }
-      if (row.end_date > new Date().toISOString().slice(0, 10)) {
-        throw new ApiError(
-          400,
-          `Chưa tới ngày kết thúc chiến dịch (${String(row.end_date).split('-').reverse().join('/')}). Chỉ được giải ngân đúng hạn.`,
-        );
+      if (!PAYOUT_READY_STATUSES.includes(row.project_status)) {
+        throw new ApiError(400, 'Dự án chưa hoàn tất nhận tiền nên chưa thể giải ngân.');
       }
 
       const updated = await client.query(
@@ -394,9 +387,14 @@ router.post(
         [req.user.id, row.id],
       );
 
-      const nextProjectStatus = ['successful', 'awaiting_disbursement', 'disbursed'].includes(row.project_status)
-        ? 'disbursed'
-        : row.project_status;
+      const remaining = await client.query(
+        `select count(*)::int as total
+           from transactions
+          where project_id = $1 and type = 'payout' and status = 'pending'`,
+        [row.project_id],
+      );
+      const hasMorePending = Number(remaining.rows[0]?.total || 0) > 0;
+      const nextProjectStatus = hasMorePending ? 'awaiting_disbursement' : 'disbursed';
       await client.query(
         `update projects
             set status = $1::project_status,
@@ -407,10 +405,10 @@ router.post(
       );
 
       const amountText = Number(row.amount).toLocaleString('vi-VN');
-      const statusLabel = nextProjectStatus === 'in_progress' ? 'Đang triển khai' : 'Đã giải ngân';
-      const ownerHint = nextProjectStatus === 'disbursed'
-        ? ' Bạn có thể bấm “Bắt đầu triển khai” khi sẵn sàng cập nhật tiến độ.'
-        : '';
+      const statusLabel = hasMorePending ? 'Chờ giải ngân (còn yêu cầu khác)' : 'Đã giải ngân';
+      const ownerHint = hasMorePending
+        ? ' Vẫn còn yêu cầu giải ngân khác đang chờ duyệt.'
+        : ' Bạn có thể bấm “Bắt đầu triển khai” khi sẵn sàng cập nhật tiến độ.';
       await notify(client, row.owner_id, {
         type: 'payout',
         content: `Dự án “${row.title}” đã được giải ngân ${amountText}đ. Trạng thái dự án: “${statusLabel}”.${ownerHint}`,

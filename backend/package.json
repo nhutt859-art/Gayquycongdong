@@ -15,6 +15,7 @@
     "db:migrate-disbursement-statuses": "node scripts/migrate-disbursement-statuses.js",
     "db:migrate-vnpay": "node scripts/migrate-vnpay.js",
     "db:migrate-trust": "node scripts/migrate-trust.js",
+    "db:migrate-commitment": "node scripts/migrate-commitment.js",
     "trust:recompute": "node scripts/recompute-trust.js",
     "db:setup": "node scripts/setup-db.js",
     "db:seed": "node scripts/setup-db.js --seed-only",
@@ -33,6 +34,8 @@
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^10.4.0",
     "pg": "^8.16.3",
+    "qrcode": "^1.5.4",
+    "sanitize-html": "^2.17.0",
     "zod": "^4.1.12"
   }
 }

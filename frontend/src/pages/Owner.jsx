@@ -20,21 +20,38 @@ import {
   disbursementStatusVi,
   formatDate,
   formatDateTime,
+  percent,
+  pledgeStatusColor,
   pledgeStatusVi,
   todayISO,
   transactionStatusVi,
   vnd,
 } from '../lib/format';
 import { parseImageList, readImageFile } from '../lib/images';
+import { RichText, RichTextEditor, richTextToPlain } from '../components/RichText';
 
 // UC06 mời collaborator + UC07 chấp nhận + UC08 sửa/cập nhật + UC12 đóng chiến dịch
 // UC17 payout request + UC20 đăng bản tin
+const OWNER_TABS = [
+  ['in_progress', 'Đang thực hiện'],
+  ['failed', 'Thất bại'],
+  ['success', 'Thành công'],
+];
+
+function ownerTabOf(project) {
+  if (project?.tab) return project.tab;
+  if (['disbursed', 'in_progress'].includes(project?.status)) return 'success';
+  if (['failed', 'canceled'].includes(project?.status)) return 'failed';
+  return 'in_progress';
+}
+
 export function MyProjects() {
   const { currentUser, refreshSession, toast } = useApp();
   const [data, setData] = useState({ owned: [], collaborating: [], invitations: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  const [tab, setTab] = useState('in_progress');
   const [reloadTick, setReloadTick] = useState(0);
 
   const load = useCallback(async () => {
@@ -72,6 +89,17 @@ export function MyProjects() {
   };
 
   const totalProjects = data.owned.length + data.collaborating.length;
+  const trustScore = Number(currentUser?.trust_score || 0);
+  const needsTrust = !!currentUser && currentUser.role !== 'admin' && trustScore < 90;
+  const needsProjectTrust = !!currentUser && currentUser.role !== 'admin' && trustScore < 100;
+  const tabCounts = OWNER_TABS.reduce((acc, [key]) => {
+    acc[key] =
+      data.owned.filter((p) => ownerTabOf(p) === key).length +
+      data.collaborating.filter((p) => ownerTabOf(p) === key).length;
+    return acc;
+  }, {});
+  const ownedInTab = data.owned.filter((p) => ownerTabOf(p) === tab);
+  const collaboratingInTab = data.collaborating.filter((p) => ownerTabOf(p) === tab);
 
   return (
     <div className="space-y-4">
@@ -88,9 +116,22 @@ export function MyProjects() {
       {loading && <Loading text="Đang tải dự án…" />}
       {!loading && error && <ErrorState message={error} onRetry={() => setReloadTick((t) => t + 1)} />}
 
+      {!loading && !error && needsProjectTrust && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          ⛔ Bạn cần đủ <b>100 điểm tín nhiệm</b> để tạo dự án (hiện tại: {trustScore} điểm). Xác thực email (+60),
+          hoàn thiện hồ sơ (+15) và KYC (+25) để tăng điểm.
+        </div>
+      )}
+
       {!loading && !error && data.invitations.length > 0 && (
         <section className="space-y-2">
           <h2 className="font-bold">Lời mời cộng tác ({data.invitations.length})</h2>
+          {needsTrust && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              ⛔ Bạn cần tối thiểu <b>90 điểm tín nhiệm</b> để chấp nhận lời mời cộng tác (hiện tại: {trustScore} điểm).
+              Xác thực email/hồ sơ/KYC để tăng điểm. Bạn vẫn có thể từ chối lời mời.
+            </div>
+          )}
           {data.invitations.map((inv) => (
             <div key={inv.id} className="card flex flex-wrap items-center gap-3 border-amber-200 bg-amber-50/50 p-4">
               <span className="text-3xl">{inv.cover_emoji || '📁'}</span>
@@ -101,7 +142,12 @@ export function MyProjects() {
                 </div>
               </div>
               <div className="flex gap-2">
-                <button className="btn-primary text-sm disabled:opacity-60" disabled={busy === inv.id} onClick={() => handleInvitation(inv.id, 'accept')}>
+                <button
+                  className="btn-primary text-sm disabled:opacity-60"
+                  disabled={busy === inv.id || needsTrust}
+                  title={needsTrust ? 'Cần tối thiểu 90 điểm tín nhiệm để chấp nhận lời mời.' : undefined}
+                  onClick={() => handleInvitation(inv.id, 'accept')}
+                >
                   {busy === inv.id ? <Spinner className="h-3 w-3" /> : 'Chấp nhận'}
                 </button>
                 <button className="btn-ghost text-sm disabled:opacity-60" disabled={busy === inv.id} onClick={() => handleInvitation(inv.id, 'decline')}>
@@ -119,14 +165,37 @@ export function MyProjects() {
           title="Chưa có dự án nào"
           action={<Link to="/tao-du-an" className="btn-primary text-sm">Tạo chiến dịch đầu tiên</Link>}
         >
-          Tạo dự án để bắt đầu gây quỹ. Bạn cần xác thực danh tính trước khi tạo.
+          Tạo dự án để bắt đầu gây quỹ. Bạn cần đủ 100 điểm tín nhiệm trước khi tạo.
         </EmptyState>
       )}
 
-      {!loading && !error && data.owned.length > 0 && (
+      {!loading && !error && totalProjects > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {OWNER_TABS.map(([key, label]) => (
+            <button
+              key={key}
+              className={`rounded-xl px-3 py-1.5 text-sm font-medium ${tab === key ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+              onClick={() => setTab(key)}
+            >
+              {label}
+              <span className={`ml-1.5 rounded-full px-1.5 text-xs ${tab === key ? 'bg-white/20' : 'bg-slate-100'}`}>
+                {tabCounts[key] || 0}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!loading && !error && totalProjects > 0 && ownedInTab.length === 0 && collaboratingInTab.length === 0 && (
+        <EmptyState icon="🗂️" title={`Không có dự án ở mục “${OWNER_TABS.find(([key]) => key === tab)?.[1] || ''}”`}>
+          Các dự án sẽ tự chuyển mục khi trạng thái thay đổi.
+        </EmptyState>
+      )}
+
+      {!loading && !error && ownedInTab.length > 0 && (
         <section className="space-y-2">
-          <h2 className="font-bold">Dự án tôi sở hữu ({data.owned.length})</h2>
-          {data.owned.map((p) => (
+          <h2 className="font-bold">Dự án tôi sở hữu ({ownedInTab.length})</h2>
+          {ownedInTab.map((p) => (
             <div key={p.id} className="card flex flex-wrap items-center gap-4 p-4">
               <ProjectCover project={p} className="h-16 w-24 shrink-0" emojiClass="text-2xl" />
               <div className="min-w-52 flex-1">
@@ -304,11 +373,11 @@ export function ManageProject() {
   const saveProject = async (e) => {
     e?.preventDefault();
     setFormError('');
-    if (form.title.trim().length < 10) {
+    if (!form.title.trim() || form.title.trim().length < 10) {
       setFormError('Tên chiến dịch tối thiểu 10 ký tự.');
       return;
     }
-    if (form.description.trim().length < 30) {
+    if (richTextToPlain(form.description).length < 30) {
       setFormError('Mô tả tối thiểu 30 ký tự.');
       return;
     }
@@ -329,7 +398,7 @@ export function ManageProject() {
     setFormBusy(true);
     const payload = {
       title: form.title.trim(),
-      description: form.description.trim(),
+      description: form.description,
       cover_emoji: form.cover_emoji || '🌱',
       cover_image_url: form.cover_image_url.trim() || null,
     };
@@ -377,7 +446,7 @@ export function ManageProject() {
 
   const postUpdate = async (e) => {
     e?.preventDefault();
-    if (updateForm.title.trim().length < 3 || updateForm.content.trim().length < 10) {
+    if (updateForm.title.trim().length < 3 || richTextToPlain(updateForm.content).length < 10) {
       toast('Tiêu đề tối thiểu 3 ký tự và nội dung tối thiểu 10 ký tự.', 'warning');
       return;
     }
@@ -385,7 +454,7 @@ export function ManageProject() {
     try {
       const data = await api.post(`/projects/${id}/updates`, {
         title: updateForm.title.trim(),
-        content: updateForm.content.trim(),
+        content: updateForm.content,
         image_urls: updateForm.images,
       });
       setProject((p) => ({ ...p, updates: [data.update, ...p.updates] }));
@@ -522,9 +591,9 @@ export function ManageProject() {
   const closeProject = async () => {
     setCloseBusy(true);
     try {
-      await api.post(`/projects/${id}/close`, { outcome: closeOutcome });
+      const data = await api.post(`/projects/${id}/close`, { outcome: closeOutcome });
       setCloseOpen(false);
-      toast('Đã cập nhật trạng thái chiến dịch.', 'success');
+      toast(data?.message || 'Đã cập nhật trạng thái chiến dịch.', 'success');
       await Promise.all([load(), refreshSession()]);
     } catch (err) {
       toast(err.message, 'error');
@@ -533,7 +602,14 @@ export function ManageProject() {
     }
   };
 
-  const canClose = isOwner && ['active', 'pending_review', 'draft'].includes(project.status);
+  const isSuccessReached = Boolean(project.is_success_reached);
+  const successTarget = Number(
+    project.success_target_amount || Math.round(Number(project.goal_amount) * 1.5),
+  );
+  const payment = project.payment || {};
+  const outstanding = Number(
+    payment.outstanding_amount ?? Math.max(0, Number(project.committed_amount || 0) - Number(project.paid_amount || 0)),
+  );
   const preview = { ...project, ...form };
 
   return (
@@ -586,7 +662,16 @@ export function ManageProject() {
               </div>
               <div>
                 <label className="text-xs font-semibold">Mô tả</label>
-                <textarea className="input mt-1" rows="5" value={form.description} onChange={setField('description')} />
+                <div className="mt-1">
+                  <RichTextEditor
+                    value={form.description}
+                    onChange={(html) => setForm((f) => ({ ...f, description: html }))}
+                    minHeight={220}
+                  />
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">
+                  {richTextToPlain(form.description).length}/5000 ký tự (tối thiểu 30) · chèn ảnh/video bằng URL.
+                </div>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -620,6 +705,13 @@ export function ManageProject() {
                   </>
                 )}
               </div>
+              {isOwner && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-800">
+                  Ngưỡng thành công là <b>{project.success_threshold_percent || 150}% mục tiêu</b>:{' '}
+                  <b>{vnd(successTarget)}</b> tổng cam kết. Nhà tài trợ chỉ thanh toán sau khi dự án thành công và hết
+                  thời gian gây quỹ.
+                </div>
+              )}
               {formError && <div className="rounded-xl border border-red-200 bg-red-50 p-2 text-sm text-red-700">{formError}</div>}
               <button className="btn-primary text-sm disabled:opacity-60" type="submit" disabled={formBusy}>
                 {formBusy ? <><Spinner className="mr-1 h-3 w-3" /> Đang lưu…</> : 'Lưu thay đổi'}
@@ -644,13 +736,27 @@ export function ManageProject() {
               <h2 className="font-bold">Tình hình chiến dịch</h2>
               <div className="mt-2 space-y-1 text-sm">
                 <div className="flex justify-between"><span className="text-slate-500">Trạng thái</span><StatusBadge status={project.status} /></div>
-                <div className="flex justify-between"><span className="text-slate-500">Đã huy động</span><b>{vnd(project.current_amount)}</b></div>
+                <div className="flex justify-between"><span className="text-slate-500">Đã cam kết</span><b>{vnd(project.committed_amount)}</b></div>
+                <div className="flex justify-between"><span className="text-slate-500">Đã thanh toán</span><b className="text-emerald-700">{vnd(project.paid_amount)}</b></div>
+                <div className="flex justify-between"><span className="text-slate-500">Ngưỡng thành công</span><b>{vnd(successTarget)}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Mục tiêu</span><b>{vnd(project.goal_amount)}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Nhà tài trợ</span><b>{project.backer_count}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Theo dõi</span><b>{project.follower_count}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Còn lại</span><b>{daysLeft(project.end_date)}</b></div>
               </div>
-              <div className="mt-3"><Progress project={project} compact /></div>
+              <div className="mt-3"><Progress project={project} /></div>
+              <div className={`mt-2 rounded-xl p-2 text-xs ${isSuccessReached ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                {isSuccessReached
+                  ? `✓ Đã đạt ngưỡng ${project.success_threshold_percent || 150}% — có thể chốt thành công sớm.`
+                  : `Còn ${vnd(Math.max(0, successTarget - Number(project.committed_amount || 0)))} cam kết để đạt ngưỡng thành công.`}
+              </div>
+              {project.status === 'payment_collection' && (
+                <div className="mt-2 space-y-1 rounded-xl border border-sky-200 bg-sky-50 p-2 text-xs text-sky-800">
+                  <div>Đang nhận tiền đến <b>{formatDate(payment.deadline)}</b>.</div>
+                  <div>Đã thu <b>{vnd(payment.paid_amount)}</b> / {vnd(payment.committed_amount)} cam kết.</div>
+                  <div>Còn phải thu <b>{vnd(outstanding)}</b>.</div>
+                </div>
+              )}
             </div>
 
             <PredictionExplain prediction={project.prediction} fallbackScore={project.ai_success_score} compact />
@@ -661,21 +767,37 @@ export function ManageProject() {
               title="Kiểm chứng gian lận"
             />
 
-            {isOwner && (
-              <div className="card border-red-200 p-5">
-                <h2 className="font-bold text-red-700">Đóng chiến dịch</h2>
-                <p className="mt-1 text-xs text-slate-500">Chỉ chủ dự án được đóng. Dự án thất bại đã đóng có thể được admin hoàn tiền.</p>
-                <select className="input mt-2" value={closeOutcome} onChange={(e) => setCloseOutcome(e.target.value)}>
-                  <option value="successful">Đạt mục tiêu — Chờ giải ngân</option>
-                  <option value="failed">Thất bại</option>
-                  <option value="canceled">Đã dừng</option>
-                </select>
-                <p className="mt-2 text-xs text-amber-700">
-                  Chỉ đánh dấu thành công khi dự án đã đạt mục tiêu. Nếu chưa đạt, chọn Thất bại hoặc Đã dừng.
-                </p>
-                <button className="btn-ghost mt-2 w-full border-red-300 text-sm text-red-700 disabled:opacity-50" disabled={!canClose} onClick={() => setCloseOpen(true)}>
-                  {canClose ? 'Đóng chiến dịch' : 'Chiến dịch đã kết thúc'}
+            {isOwner && project.status === 'active' && (
+              <div className="card border-amber-200 p-5">
+                <h2 className="font-bold text-amber-800">Kết thúc gây quỹ</h2>
+                {isSuccessReached ? (
+                  <>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Dự án đã đạt ngưỡng thành công <b>{vnd(successTarget)}</b>. Bạn có thể chốt sớm để chuyển sang
+                      giai đoạn nhận tiền; email kèm mã QR thanh toán sẽ được gửi ngay cho nhà tài trợ.
+                    </p>
+                    <button
+                      className="btn-primary mt-3 w-full text-sm"
+                      onClick={() => { setCloseOutcome('successful'); setCloseOpen(true); }}
+                    >
+                      Chốt thành công &amp; nhận tiền
+                    </button>
+                  </>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-600">
+                    Chưa đạt ngưỡng thành công. Khi hết thời gian gây quỹ, hệ thống tự động xét: đạt ngưỡng thì chuyển
+                    sang nhận tiền, chưa đạt thì dự án thất bại và các cam kết được hủy.
+                  </p>
+                )}
+                <button
+                  className="btn-ghost mt-2 w-full border-red-300 text-sm text-red-700"
+                  onClick={() => { setCloseOutcome('canceled'); setCloseOpen(true); }}
+                >
+                  Dừng chiến dịch
                 </button>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  Dừng chiến dịch sẽ hủy toàn bộ cam kết; nhà tài trợ không phải thanh toán.
+                </p>
               </div>
             )}
           </div>
@@ -692,7 +814,15 @@ export function ManageProject() {
             </div>
             <div>
               <label className="text-xs font-semibold">Nội dung</label>
-              <textarea className="input mt-1" rows="5" placeholder="Cập nhật kết quả, hình ảnh, cảm ơn nhà tài trợ…" value={updateForm.content} onChange={(e) => setUpdateForm({ ...updateForm, content: e.target.value })} />
+              <div className="mt-1">
+                <RichTextEditor
+                  value={updateForm.content}
+                  onChange={(html) => setUpdateForm((value) => ({ ...value, content: html }))}
+                  minHeight={180}
+                  placeholder="Cập nhật kết quả, hình ảnh, cảm ơn nhà tài trợ… (chèn ảnh/video bằng URL)"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">Hỗ trợ in đậm/nghiêng, chèn ảnh và video YouTube/Vimeo bằng URL.</p>
             </div>
             <div>
               <label className="text-xs font-semibold">Hình ảnh đính kèm (tối đa 6)</label>
@@ -738,7 +868,7 @@ export function ManageProject() {
               return (
                 <div key={u.id} className="rounded-xl border border-slate-200 p-3">
                   <b>{u.title}</b>
-                  <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{u.content}</p>
+                  <RichText html={u.content} className="mt-1" />
                   {images.length > 0 && (
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {images.map((src, index) => (
@@ -895,15 +1025,68 @@ export function ManageProject() {
       {tab === 'tai-chinh' && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="card p-4"><div className="text-xs text-slate-500">Đã huy động</div><div className="text-2xl font-bold text-emerald-700">{vnd(project.current_amount)}</div></div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Đã cam kết</div>
+              <div className="text-2xl font-bold text-indigo-700">{vnd(project.committed_amount)}</div>
+              <div className="mt-1 text-xs text-slate-500">{percent(project)}% mục tiêu</div>
+            </div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Đã thanh toán</div>
+              <div className="text-2xl font-bold text-emerald-700">{vnd(project.paid_amount)}</div>
+              <div className="mt-1 text-xs text-slate-500">
+                {Number(project.committed_amount || 0) > 0
+                  ? `${Math.round((Number(project.paid_amount || 0) / Number(project.committed_amount)) * 100)}% cam kết`
+                  : 'Chưa có cam kết'}
+              </div>
+            </div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Còn phải thu</div>
+              <div className="text-2xl font-bold text-amber-700">{vnd(outstanding)}</div>
+              <div className="mt-1 text-xs text-slate-500">
+                {payment.deadline ? `Hạn ${formatDate(payment.deadline)}` : 'Chưa mở đợt thu tiền'}
+              </div>
+            </div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Ngưỡng thành công</div>
+              <div className="text-2xl font-bold">{vnd(successTarget)}</div>
+              <div className={`mt-1 text-xs font-medium ${isSuccessReached ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {isSuccessReached ? '✓ Đã đạt ngưỡng' : 'Chưa đạt ngưỡng'}
+              </div>
+            </div>
             <div className="card p-4">
               <div className="text-xs text-slate-500">Đã giải ngân</div>
               <div className="text-2xl font-bold text-blue-700">{vnd(project.disbursement?.amount || 0)}</div>
               <div className="mt-1 text-xs text-slate-500">{disbursementStatusVi[project.disbursement?.status] || 'Chưa giải ngân'}</div>
             </div>
-            <div className="card p-4"><div className="text-xs text-slate-500">Khả dụng để giải ngân</div><div className="text-2xl font-bold">{vnd(project.available_for_payout)}</div></div>
-            <div className="card p-4"><div className="text-xs text-slate-500">Nhà tài trợ</div><div className="text-2xl font-bold">{project.backer_count}</div></div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Khả dụng để giải ngân</div>
+              <div className="text-2xl font-bold">{vnd(project.available_for_payout)}</div>
+              <div className="mt-1 text-xs text-slate-500">Tính trên tiền đã thanh toán</div>
+            </div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Nhà tài trợ</div>
+              <div className="text-2xl font-bold">{project.backer_count}</div>
+            </div>
+            <div className="card p-4">
+              <div className="text-xs text-slate-500">Mục tiêu gốc</div>
+              <div className="text-2xl font-bold">{vnd(project.goal_amount)}</div>
+              <div className="mt-1 text-xs text-slate-500">Tiến độ hiển thị tối đa 100%</div>
+            </div>
           </div>
+
+          {project.status === 'payment_collection' && (
+            <div className="card border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+              <b>Đang nhận tiền từ nhà tài trợ</b>
+              <div className="mt-1 text-xs">
+                Hạn thanh toán <b>{formatDate(payment.deadline)}</b> · Đã thu <b>{vnd(payment.paid_amount)}</b> /{' '}
+                {vnd(payment.committed_amount)} · Còn <b>{vnd(outstanding)}</b>.
+              </div>
+              <div className="mt-1 text-xs text-sky-700">
+                Hệ thống nhắc nhở sau 2 ngày; quá hạn trừ 10 điểm tín nhiệm mỗi cam kết. Sau khi hết hạn thu tiền mới có
+                thể giải ngân.
+              </div>
+            </div>
+          )}
 
           {project.disbursement?.is_disbursed && (
             <div className="card flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
@@ -954,7 +1137,8 @@ export function ManageProject() {
                   </p>
                 )}
                 <p className="text-[11px] text-slate-400">
-                  Chỉ dự án đã hoàn thành và tới ngày kết thúc mới được giải ngân. Sau khi admin duyệt, dự án chuyển sang “Đã giải ngân”; chủ dự án bấm “Bắt đầu triển khai” khi sẵn sàng.
+                  Chỉ giải ngân trên số tiền nhà tài trợ đã thanh toán thực tế, sau khi kết thúc thời gian thu tiền. Sau
+                  khi admin duyệt, dự án chuyển sang “Đã giải ngân”; chủ dự án bấm “Bắt đầu triển khai” khi sẵn sàng.
                 </p>
               </div>
             )}
@@ -989,13 +1173,14 @@ export function ManageProject() {
             {pledges.length === 0 && <p className="mt-2 text-sm text-slate-500">Chưa có khoản tài trợ nào.</p>}
             {pledges.length > 0 && (
               <div className="mt-2 overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-sm">
+                <table className="w-full min-w-[760px] text-left text-sm">
                   <thead className="text-xs text-slate-500">
                     <tr className="border-b">
                       <th className="py-2">Nhà tài trợ</th>
                       <th className="py-2">Số tiền</th>
                       <th className="py-2">Gói</th>
                       <th className="py-2">Trạng thái</th>
+                      <th className="py-2">Hạn thanh toán</th>
                       <th className="py-2">Thời gian</th>
                     </tr>
                   </thead>
@@ -1009,9 +1194,16 @@ export function ManageProject() {
                         <td className="py-2 font-semibold">{vnd(p.amount)}</td>
                         <td className="py-2 text-xs">{p.reward_title || 'Tự do'}</td>
                         <td className="py-2">
-                          <span className={`badge ${p.status === 'paid' ? 'bg-emerald-100 text-emerald-700' : p.status === 'refunded' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>
+                          <span className={`badge ${pledgeStatusColor(p.status)}`}>
                             {pledgeStatusVi[p.status] || p.status}
                           </span>
+                        </td>
+                        <td className="py-2 text-xs text-slate-500">
+                          {p.paid_at
+                            ? `Đã trả ${formatDate(p.paid_at)}`
+                            : p.payment_due_at
+                              ? formatDate(p.payment_due_at)
+                              : '—'}
                         </td>
                         <td className="py-2 text-xs text-slate-500">{formatDateTime(p.created_at)}</td>
                       </tr>
@@ -1037,11 +1229,28 @@ export function ManageProject() {
           </>
         }
       >
-        <p className="text-sm text-slate-600">
-          Chiến dịch sẽ chuyển sang trạng thái{' '}
-          <b>{closeOutcome === 'successful' ? 'Chờ giải ngân' : closeOutcome === 'failed' ? 'Thất bại' : 'Đã dừng'}</b>.
-          Nhà tài trợ, người theo dõi, cộng tác viên và quản trị viên sẽ nhận thông báo.
-        </p>
+        {closeOutcome === 'successful' ? (
+          <div className="space-y-2 text-sm text-slate-600">
+            <p>
+              Dự án đã đạt ngưỡng <b>{vnd(successTarget)}</b>. Khi xác nhận, hệ thống chuyển dự án sang{' '}
+              <b>Đang nhận tiền</b> và gửi email kèm mã QR/liên kết VNPay cho toàn bộ nhà tài trợ.
+            </p>
+            <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-800">
+              Nhà tài trợ có <b>5 ngày</b> để thanh toán, nhắc nhở sau 2 ngày. Quá hạn bị trừ 10 điểm tín nhiệm. Sau khi
+              hết thời gian thu tiền, bạn mới có thể yêu cầu giải ngân.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2 text-sm text-slate-600">
+            <p>
+              Chiến dịch sẽ dừng và chuyển sang trạng thái <b>Đã dừng</b>. Toàn bộ cam kết được hủy tự động.
+            </p>
+            <p className="rounded-xl bg-slate-50 p-2 text-xs text-slate-600">
+              Nhà tài trợ, người theo dõi, cộng tác viên và quản trị viên sẽ nhận thông báo. Nhà tài trợ không phải thanh
+              toán.
+            </p>
+          </div>
+        )}
       </Modal>
     </div>
   );

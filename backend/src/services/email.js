@@ -29,13 +29,14 @@ export function escapeHtml(value) {
   })[ch]);
 }
 
-export function emailLayout({ title, intro, buttonText, url, footer, otpCode }) {
+export function emailLayout({ title, intro, buttonText, url, footer, otpCode, extraHtml }) {
   return `<!doctype html>
 <html lang="vi"><body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:28px">
     <div style="font-size:20px;font-weight:700;color:#047857">GâyQuỹ+</div>
     <h1 style="font-size:20px;margin:16px 0 8px">${title}</h1>
     <p style="font-size:14px;line-height:1.6;color:#334155">${intro}</p>
+    ${extraHtml ? `<div style="margin:18px 0">${extraHtml}</div>` : ''}
     ${
       otpCode
         ? `

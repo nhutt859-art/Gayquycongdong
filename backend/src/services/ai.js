@@ -266,10 +266,11 @@ export async function fraudScoreForPledge({
   projectId,
   amount,
   isAnonymous = false,
-  trustScore = 60,
+  trustScore = 0,
   kycStatus = 'none',
   backerCreatedAt = null,
   method = 'VNPay',
+  ipAddress = null,
 }) {
   const signals = [];
   const add = (code, label, points, evidence, severity = 'medium') => {
@@ -286,7 +287,8 @@ export async function fraudScoreForPledge({
          where created_at > now() - interval '24 hours' and project_id <> $2
        )::int as projects_24h,
        count(*) filter (where project_id = $2 and created_at > now() - interval '24 hours')::int as same_project_24h
-     from pledges where backer_id = $1`,
+     from pledges where backer_id = $1
+       and status in ('committed', 'payment_due', 'paid')`,
     [backerId, projectId],
   );
   const r = recent.rows[0] || {};
@@ -308,6 +310,9 @@ export async function fraudScoreForPledge({
 
   if (backerCreatedAt) {
     const ageDays = Math.floor((Date.now() - new Date(backerCreatedAt).getTime()) / 86_400_000);
+    if (ageDays < 3) {
+      add('new_account', 'Tài khoản mới dưới 3 ngày', 15, `Tài khoản mới ${Math.max(0, ageDays)} ngày tuổi.`, 'high');
+    }
     if (ageDays < 7 && value >= 20_000_000) {
       add('new_account_high', 'Tài khoản mới tài trợ số tiền lớn', 18, `Tài khoản mới ${ageDays} ngày, giao dịch ${Math.round(value / 1_000_000)} triệu đồng.`, 'critical');
     } else if (ageDays < 30 && value >= 50_000_000) {
@@ -319,9 +324,38 @@ export async function fraudScoreForPledge({
     add('trust_critical', 'Điểm tín nhiệm rất thấp', 20, `Điểm tín nhiệm ${Math.round(trust)}/100.`, 'high');
   } else if (trust < 45) {
     add('trust_low', 'Điểm tín nhiệm thấp', 10, `Điểm tín nhiệm ${Math.round(trust)}/100.`, 'medium');
+  } else if (trust < 75) {
+    add('trust_below_75', 'Điểm tín nhiệm dưới 75', 8, `Điểm tín nhiệm ${Math.round(trust)}/100, dưới ngưỡng an toàn 75.`, 'medium');
   }
   if (kycStatus !== 'verified' && value >= 30_000_000) {
     add('unverified_high', 'Tài khoản chưa KYC tài trợ số tiền lớn', 8, `Giao dịch ${Math.round(value / 1_000_000)} triệu đồng từ tài khoản chưa xác thực.`, 'medium');
+  }
+
+  if (ipAddress) {
+    const sameIp = await query(
+      `select
+         (select count(distinct pl.backer_id)::int
+            from pledges pl
+           where pl.project_id = $1
+             and pl.ip_address = $2::inet
+             and pl.backer_id <> $3) as same_project_accounts,
+         (select count(*)::int
+            from users u
+           where u.id <> $3
+             and (u.signup_ip = $2::inet or u.last_login_ip = $2::inet)) as same_ip_accounts`,
+      [projectId, ipAddress, backerId],
+    );
+    const sharedProject = Number(sameIp.rows[0]?.same_project_accounts || 0);
+    const sharedAccounts = Number(sameIp.rows[0]?.same_ip_accounts || 0);
+    if (sharedProject > 0 || sharedAccounts > 0) {
+      add(
+        'shared_ip',
+        'Nhiều tài khoản dùng chung địa chỉ IP',
+        30,
+        `Có ${Math.max(sharedProject, sharedAccounts)} tài khoản khác cùng IP ${ipAddress}${sharedProject ? ' đã cam kết dự án này' : ''}.`,
+        'critical',
+      );
+    }
   }
   if (isAnonymous && value >= 50_000_000) {
     add('anonymous_high', 'Tài trợ ẩn danh số tiền lớn', 10, `Giao dịch ẩn danh ${Math.round(value / 1_000_000)} triệu đồng.`, 'medium');
@@ -349,7 +383,7 @@ export async function fraudScoreForPledge({
     const projectStats = await query(
       `select count(*)::int as n,
               percentile_cont(0.5) within group (order by amount) as median_amount
-         from pledges where project_id = $1 and status = 'paid'`,
+         from pledges where project_id = $1 and status in ('committed', 'payment_due', 'paid')`,
       [projectId],
     );
     const projectCount = Number(projectStats.rows[0]?.n || 0);

@@ -1,14 +1,9 @@
 import 'dotenv/config';
 import pg from 'pg';
-import {
-  backfillTrustEvents,
-  preserveTrustScores,
-  recomputeTrustScores,
-} from '../src/services/trust.js';
+import { backfillTrustEvents, recomputeTrustScores } from '../src/services/trust.js';
 
 const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL;
 const sslDisabled = String(process.env.PGSSL || 'require').toLowerCase() === 'disable';
-const preserve = process.argv.includes('--preserve');
 const noBackfill = process.argv.includes('--no-backfill');
 
 if (!connectionString) {
@@ -37,12 +32,6 @@ async function run() {
     }
   } else {
     console.log('⏭️  Bỏ qua backfill (--no-backfill).');
-  }
-
-  if (preserve) {
-    console.log('🔒 Đang bảo toàn điểm hiện tại bằng sự kiện legacy...');
-    const legacy = await preserveTrustScores(client);
-    console.log(`   Đã tạo ${legacy} sự kiện legacy_adjustment.`);
   }
 
   console.log('🔄 Đang tính lại điểm tín nhiệm cho toàn bộ người dùng...');

@@ -45,6 +45,7 @@ export const statusTone = {
   draft: { bg: '#e2e8f0', fg: '#475569' },
   pending_review: { bg: colors.amberSoft, fg: colors.amber },
   active: { bg: colors.primarySoft, fg: colors.primaryDark },
+  payment_collection: { bg: colors.blueSoft, fg: colors.blue },
   successful: { bg: colors.blueSoft, fg: colors.blue },
   awaiting_disbursement: { bg: colors.amberSoft, fg: colors.amber },
   disbursed: { bg: colors.primarySoft, fg: colors.primaryDark },

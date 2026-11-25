@@ -7,6 +7,7 @@ export function statusColor(status) {
   return (
     {
       active: 'bg-emerald-100 text-emerald-700',
+      payment_collection: 'bg-sky-100 text-sky-700',
       successful: 'bg-blue-100 text-blue-700',
       awaiting_disbursement: 'bg-amber-100 text-amber-700',
       disbursed: 'bg-teal-100 text-teal-700',
@@ -54,17 +55,43 @@ export function ProjectCover({ project, className = '', emojiClass = 'text-5xl' 
 
 export function Progress({ project, compact = false }) {
   const pct = percent(project);
+  const goal = Number(project?.goal_amount || 0);
+  const committed = Number(project?.committed_amount ?? project?.current_amount ?? 0);
+  const paid = Number(project?.paid_amount || 0);
+  const target = Number(project?.success_target_amount || 0);
+  const thresholdPercent = Number(project?.success_threshold_percent || 150);
+  const reached = Boolean(project?.is_success_reached) || (target > 0 && committed >= target);
+  const remaining = Math.max(0, target - committed);
+
   return (
     <div>
       <div className={`overflow-hidden rounded-full bg-slate-200 ${compact ? 'h-1.5' : 'h-2.5'}`}>
-        <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+        <div
+          className={`h-full rounded-full transition-all ${reached ? 'bg-emerald-600' : 'bg-emerald-500'}`}
+          style={{ width: `${pct}%` }}
+        />
       </div>
       <div className={`mt-1 flex flex-wrap items-center justify-between gap-1 font-semibold text-emerald-700 ${compact ? 'text-xs' : 'text-sm'}`}>
         <span>{pct}%</span>
         <span className="font-normal text-slate-500">
-          {vnd(project?.current_amount)} / {vnd(project?.goal_amount)}
+          {vnd(project?.current_amount)} / {vnd(goal)}
         </span>
       </div>
+      {!compact && target > 0 && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+          <span>
+            Ngưỡng thành công <b className="text-slate-600">{thresholdPercent}%</b>: {vnd(target)}
+          </span>
+          <span className={reached ? 'font-semibold text-emerald-700' : 'font-medium text-amber-700'}>
+            {reached ? '✓ Đã đạt ngưỡng thành công' : `Còn ${vnd(remaining)}`}
+          </span>
+        </div>
+      )}
+      {!compact && paid > 0 && (
+        <div className="mt-0.5 text-[11px] text-slate-500">
+          Đã thanh toán: <b className="text-emerald-700">{vnd(paid)}</b>
+        </div>
+      )}
     </div>
   );
 }

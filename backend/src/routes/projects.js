@@ -1,24 +1,26 @@
 import { Router } from 'express';
-import crypto from 'node:crypto';
 import { z } from 'zod';
 import { pool, query, withTransaction } from '../db.js';
 import { ApiError, asyncHandler } from '../lib/errors.js';
 import { parse } from '../lib/validate.js';
 import { normalizeContentImage } from '../lib/images.js';
 import { mapProject, mapReward } from '../lib/mappers.js';
+import { sanitizeRichText, stripHtml } from '../lib/html.js';
+import { clientIp } from '../lib/ip.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 import { assertCanManage, assertOwner, getProjectAccess } from '../services/permissions.js';
 import { notify, notifyAdmins } from '../services/notifications.js';
 import {
-  completeProjectIfFunded,
-  createPendingPayout,
   notifyAudience,
   notifyStakeholders,
-  vnDate,
 } from '../services/project-completion.js';
-import { buildPaymentUrl, isVnpayMock } from '../services/vnpay.js';
-import { applyTrustEvent } from '../services/trust.js';
-import { SUCCESS_STATUSES, SUCCESS_STATUS_SQL } from '../lib/project-status.js';
+import { failProject, settleProject } from '../services/project-lifecycle.js';
+import { paymentLink, paymentQrUrl } from '../services/payment-links.js';
+import {
+  PAYOUT_READY_STATUSES,
+  SUCCESS_STATUS_SQL,
+} from '../lib/project-status.js';
+import { handleSuspiciousUser } from '../services/fraud.js';
 import {
   fraudScoreForPledge,
   fraudScoreForProject,
@@ -28,20 +30,6 @@ import {
 
 const router = Router();
 const today = () => new Date().toISOString().slice(0, 10);
-
-/** Mã giao dịch gửi VNPay: duy nhất, chỉ gồm chữ và số. */
-function createTransactionRef() {
-  return `GQ${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-}
-
-/** Origin nhận request, dùng để dựng URL trang mô phỏng thanh toán. */
-function requestBaseUrl(req) {
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-  const host = forwardedHost || req.get('host');
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const protocol = forwardedProto || req.protocol || 'http';
-  return host ? `${protocol}://${host}` : undefined;
-}
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày phải có dạng YYYY-MM-DD.');
 const uuidSchema = z.string().uuid('ID không hợp lệ.');
@@ -55,7 +43,7 @@ const rewardSchema = z.object({
 
 const createProjectSchema = z.object({
   title: z.string().trim().min(10, 'Tên chiến dịch tối thiểu 10 ký tự.').max(200),
-  description: z.string().trim().min(30, 'Mô tả tối thiểu 30 ký tự.').max(5000),
+  description: z.string().trim().min(30, 'Mô tả tối thiểu 30 ký tự.').max(20000),
   category_id: uuidSchema,
   goal_amount: z.coerce.number().int().min(100000, 'Mục tiêu tối thiểu 100.000đ.').max(100_000_000_000),
   start_date: dateSchema.optional(),
@@ -67,7 +55,7 @@ const createProjectSchema = z.object({
 
 const updateProjectSchema = z.object({
   title: z.string().trim().min(10).max(200).optional(),
-  description: z.string().trim().min(30).max(5000).optional(),
+  description: z.string().trim().min(30).max(20000).optional(),
   category_id: uuidSchema.optional(),
   goal_amount: z.coerce.number().int().min(100000).max(100_000_000_000).optional(),
   start_date: dateSchema.optional(),
@@ -82,7 +70,7 @@ const closeSchema = z.object({
 
 const updatePostSchema = z.object({
   title: z.string().trim().min(3, 'Tiêu đề tối thiểu 3 ký tự.').max(180),
-  content: z.string().trim().min(10, 'Nội dung tối thiểu 10 ký tự.').max(5000),
+  content: z.string().trim().min(10, 'Nội dung tối thiểu 10 ký tự.').max(20000),
   image_urls: z.array(z.string().trim().min(10)).max(6, 'Tối đa 6 ảnh cho mỗi bản tin.').optional().default([]),
 });
 
@@ -99,7 +87,9 @@ const pledgeSchema = z.object({
   amount: z.coerce.number().int().min(10000, 'Số tiền tối thiểu là 10.000đ.').max(10_000_000_000),
   reward_id: z.string().uuid().nullable().optional(),
   is_anonymous: z.boolean().optional().default(false),
-  method: z.enum(['VNPay', 'Momo', 'Thẻ quốc tế']).optional().default('VNPay'),
+  commitment_accepted: z.literal(true, {
+    message: 'Bạn cần đọc và xác nhận bản cam kết tài trợ.',
+  }),
 });
 
 const collaboratorSchema = z.object({
@@ -118,7 +108,10 @@ async function notifyBackers(db, projectId, { type = 'collab', content, link, ex
   await db.query(
     `insert into notifications (user_id, type, content, link)
      select distinct x.user_id, $2, $3, $4
-       from (select backer_id as user_id from pledges where project_id = $1 and status = 'paid') x
+       from (
+         select backer_id as user_id from pledges
+          where project_id = $1 and status in ('committed', 'payment_due', 'paid')
+       ) x
       where ($5::uuid is null or x.user_id <> $5)`,
     [projectId, type, content, link, excludeUserId],
   );
@@ -139,12 +132,15 @@ async function notifyOtherCollaborators(db, projectId, { type = 'collab', conten
 }
 
 const STATUS_LABELS = {
+  active: 'Đang gây quỹ',
+  payment_collection: 'Đang nhận tiền',
   awaiting_disbursement: 'Chờ giải ngân',
   disbursed: 'Đã giải ngân',
   in_progress: 'Đang triển khai',
   successful: 'Thành công',
   failed: 'Thất bại',
   canceled: 'Đã dừng',
+  suspended: 'Tạm ngưng',
 };
 
 // ============================================================
@@ -215,7 +211,9 @@ router.get(
     const { rows } = await query(
       `select p.*, c.name as category_name, u.full_name as owner_name,
               (select count(*) from rewards r where r.project_id = p.id)::int as reward_count,
-              (select count(*) from pledges pl where pl.project_id = p.id and pl.status = 'paid')::int as backer_count,
+              (select count(*) from pledges pl
+                where pl.project_id = p.id
+                  and pl.status in ('committed', 'payment_due', 'paid'))::int as backer_count,
               ${followSql}
          from projects p
          join categories c on c.id = p.category_id
@@ -346,10 +344,15 @@ router.get(
         [req.params.id],
       ),
       query('select count(*)::int as total from follows where project_id = $1', [req.params.id]),
-      query(`select count(*)::int as total from pledges where project_id = $1 and status = 'paid'`, [req.params.id]),
+      query(
+        `select count(*)::int as total from pledges
+          where project_id = $1 and status in ('committed', 'payment_due', 'paid')`,
+        [req.params.id],
+      ),
       query(
         `select coalesce(sum(amount), 0)::numeric as total
-           from pledges where project_id = $1 and status = 'paid'`,
+           from pledges where project_id = $1
+            and status in ('committed', 'payment_due', 'paid')`,
         [req.params.id],
       ),
       query(
@@ -378,15 +381,26 @@ router.get(
 
     let isFollowing = false;
     let myPledgeTotal = 0;
+    let myPledge = null;
     if (req.user) {
       const f = await query('select 1 from follows where user_id = $1 and project_id = $2', [req.user.id, req.params.id]);
       isFollowing = f.rowCount > 0;
       const mp = await query(
-        `select coalesce(sum(amount), 0)::numeric as total from pledges
-          where project_id = $1 and backer_id = $2 and status = 'paid'`,
+        `select id, amount, status, is_anonymous, created_at,
+                commitment_accepted_at, payment_due_at, paid_at, defaulted_at
+           from pledges
+          where project_id = $1 and backer_id = $2
+          limit 1`,
         [req.params.id, req.user.id],
       );
-      myPledgeTotal = Number(mp.rows[0].total);
+      if (mp.rowCount) {
+        myPledge = { ...mp.rows[0], amount: Number(mp.rows[0].amount) };
+        myPledgeTotal = myPledge.amount;
+        if (myPledge.status === 'payment_due' && project.status === 'payment_collection') {
+          myPledge.payment_url = paymentLink(myPledge.id);
+          myPledge.qr_url = paymentQrUrl(myPledge.id);
+        }
+      }
     }
 
     const payoutRows = payouts.rows.map((p) => ({ ...p, amount: Number(p.amount) }));
@@ -399,15 +413,16 @@ router.get(
       .filter((t) => t.status === 'pending')
       .reduce((sum, t) => sum + Number(t.amount), 0);
     const payoutTotal = disbursedTotal + pendingPayoutTotal;
-    const availableForPayout = Math.max(0, Number(project.current_amount) - payoutTotal);
-    const isCompleted = SUCCESS_STATUSES.includes(project.status);
+    const availableForPayout = Math.max(0, Number(project.paid_amount || 0) - payoutTotal);
+    const isPayoutReady = PAYOUT_READY_STATUSES.includes(project.status);
     const dueReached = project.end_date <= today();
 
     let payoutBlockReason = null;
-    if (!isCompleted) {
-      payoutBlockReason = 'Dự án chưa hoàn thành nên chưa thể giải ngân.';
-    } else if (!dueReached) {
-      payoutBlockReason = `Chờ tới ngày kết thúc ${vnDate(project.end_date)} mới được giải ngân.`;
+    if (!isPayoutReady) {
+      payoutBlockReason =
+        project.status === 'payment_collection'
+          ? 'Dự án đang nhận tiền, chưa thể giải ngân. Vui lòng chờ hết hạn thanh toán 5 ngày.'
+          : 'Dự án chưa hoàn thành nên chưa thể giải ngân.';
     } else if (pendingPayoutTotal <= 0 && availableForPayout > 0) {
       payoutBlockReason = 'Dự án chưa có yêu cầu giải ngân nào đang chờ duyệt.';
     } else if (pendingPayoutTotal <= 0 && availableForPayout <= 0) {
@@ -424,8 +439,20 @@ router.get(
       pending_amount: pendingPayoutTotal,
       due_date: project.end_date,
       due_reached: dueReached,
-      can_disburse: isCompleted && dueReached && pendingPayoutTotal > 0,
+      can_disburse: isPayoutReady && pendingPayoutTotal > 0,
       block_reason: payoutBlockReason,
+    };
+
+    const payment = {
+      deadline: project.payment_deadline,
+      notified_at: project.payment_notified_at,
+      committed_amount: Number(project.committed_amount || 0),
+      paid_amount: Number(project.paid_amount || 0),
+      outstanding_amount: Math.max(
+        0,
+        Number(project.committed_amount || 0) - Number(project.paid_amount || 0),
+      ),
+      is_open: project.status === 'payment_collection',
     };
 
     const myRole = access.isOwner ? 'owner' : access.isCollaborator ? 'collaborator' : null;
@@ -434,7 +461,8 @@ router.get(
       project.status === 'active' &&
       project.owner_id !== req.user.id &&
       req.user.role !== 'admin' &&
-      project.end_date >= today();
+      project.end_date >= today() &&
+      !myPledge;
 
     res.json({
       ...mapProject({
@@ -452,13 +480,15 @@ router.get(
       backer_count: backers.rows[0].total,
       raised_from_pledges: Number(pledgesSum.rows[0].total),
       my_pledge_total: myPledgeTotal,
+      my_pledge: myPledge,
+      payment,
       prediction: prediction.rows[0] || null,
       fraud_flags: fraudFlags.rows.map((f) => ({ ...f, risk_score: Number(f.risk_score) })),
       payouts: access.canManage || access.isAdmin ? payoutRows : [],
       disbursement,
       available_for_payout: access.canManage || access.isAdmin ? availableForPayout : 0,
       can_request_payout:
-        access.isOwner && isCompleted && dueReached && availableForPayout > 0,
+        access.isOwner && isPayoutReady && availableForPayout > 0,
     });
   }),
 );
@@ -473,6 +503,7 @@ router.get(
     await assertCanManage(pool, req.params.id, req.user);
     const { rows } = await query(
       `select pl.id, pl.amount, pl.is_anonymous, pl.status, pl.created_at,
+              pl.commitment_accepted_at, pl.payment_due_at, pl.paid_at, pl.defaulted_at,
               case when pl.is_anonymous then 'Nhà tài trợ ẩn danh' else u.full_name end as backer_name,
               case when pl.is_anonymous then null else u.email end as backer_email,
               r.title as reward_title
@@ -495,11 +526,20 @@ router.post(
   requireAuth,
   asyncHandler(async (req, res) => {
     if (req.user.role === 'admin') throw new ApiError(403, 'Quản trị viên không tạo dự án bằng tài khoản admin.');
-    if (req.user.kyc_status !== 'verified') {
-      throw new ApiError(403, 'Bạn cần xác thực danh tính (KYC) trước khi tạo dự án.');
+    if (Number(req.user.trust_score) < 100) {
+      throw new ApiError(
+        403,
+        `Bạn cần đủ 100 điểm tín nhiệm để tạo dự án (hiện có ${Number(req.user.trust_score)} điểm). Hãy xác thực email, hoàn thiện hồ sơ và KYC.`,
+        { code: 'TRUST_REQUIRED', required: 100, current: Number(req.user.trust_score) },
+      );
     }
 
     const body = parse(createProjectSchema, req.body);
+    const descriptionHtml = sanitizeRichText(body.description);
+    const descriptionText = stripHtml(descriptionHtml);
+    if (descriptionText.length < 30) {
+      throw new ApiError(400, 'Mô tả dự án tối thiểu 30 ký tự.');
+    }
     const category = await query('select id, name from categories where id = $1', [body.category_id]);
     if (!category.rowCount) throw new ApiError(400, 'Danh mục không tồn tại.');
 
@@ -513,7 +553,7 @@ router.post(
       categoryId: body.category_id,
       goalAmount: body.goal_amount,
       rewardsCount: body.rewards.length,
-      description: body.description,
+      description: descriptionText,
       durationDays,
       ownerId: req.user.id,
       ownerTrust: req.user.trust_score,
@@ -523,7 +563,7 @@ router.post(
       ownerId: req.user.id,
       categoryId: body.category_id,
       title: body.title,
-      description: body.description,
+      description: descriptionText,
       goalAmount: body.goal_amount,
       rewardsCount: body.rewards.length,
       durationDays,
@@ -543,7 +583,7 @@ router.post(
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_review', $10, $11)
          returning *`,
         [
-          req.user.id, body.category_id, body.title, body.description,
+          req.user.id, body.category_id, body.title, descriptionHtml,
           body.cover_image_url || null, body.cover_emoji || '🌱',
           body.goal_amount, start, body.end_date, aiScore, fraudScore,
         ],
@@ -602,6 +642,12 @@ router.patch(
   asyncHandler(async (req, res) => {
     const access = await assertCanManage(pool, req.params.id, req.user);
     const body = parse(updateProjectSchema, req.body);
+    if (body.description !== undefined) {
+      body.description = sanitizeRichText(body.description);
+      if (stripHtml(body.description).length < 30) {
+        throw new ApiError(400, 'Mô tả dự án tối thiểu 30 ký tự.');
+      }
+    }
 
     const hidden = ['category_id', 'goal_amount', 'start_date', 'end_date'];
     if (!access.canEditCore && hidden.some((key) => body[key] !== undefined)) {
@@ -654,7 +700,7 @@ router.patch(
         categoryId: body.category_id ?? project.category_id,
         goalAmount: Number(body.goal_amount ?? project.goal_amount),
         rewardsCount: rewardsCount.rows[0].total,
-        description: body.description ?? project.description,
+        description: stripHtml(body.description ?? project.description),
         durationDays,
         ownerId: project.owner_id,
         ownerTrust: ownerRow.trust_score,
@@ -665,7 +711,7 @@ router.patch(
         ownerId: project.owner_id,
         categoryId: body.category_id ?? project.category_id,
         title: body.title ?? project.title,
-        description: body.description ?? project.description,
+        description: stripHtml(body.description ?? project.description),
         goalAmount: Number(body.goal_amount ?? project.goal_amount),
         rewardsCount: rewardsCount.rows[0].total,
         durationDays,
@@ -684,9 +730,7 @@ router.patch(
       params,
     );
 
-    // Nếu chủ dự án hạ mục tiêu xuống dưới số tiền đã gọi được, hoàn thành ngay.
-    const completion = await completeProjectIfFunded(pool, rows[0].id, { actorId: req.user.id });
-    const updatedProject = completion?.project || rows[0];
+    const updatedProject = rows[0];
 
     if (prediction) {
       await savePrediction(pool, rows[0].id, prediction);
@@ -734,65 +778,59 @@ router.post(
     if (!['draft', 'pending_review', 'active'].includes(current.status)) {
       throw new ApiError(400, 'Chiến dịch đã kết thúc nên không thể đổi trạng thái.');
     }
-    if (outcome === 'successful' && Number(current.current_amount) < Number(current.goal_amount)) {
-      throw new ApiError(
-        400,
-        'Chỉ có thể đánh dấu thành công khi dự án đã đạt mục tiêu. Chọn “Thất bại” hoặc “Đã dừng” nếu muốn kết thúc sớm.',
-      );
-    }
-
-    const nextStatus = outcome === 'successful' ? 'awaiting_disbursement' : outcome;
-    const { rows } = await query(
-      `update projects
-          set status = $1::project_status,
-              completed_at = case when $1 = 'awaiting_disbursement' then now() else null end,
-              updated_at = now()
-        where id = $2
-        returning *`,
-      [nextStatus, req.params.id],
-    );
-    const project = rows[0];
 
     const labels = {
-      successful: 'Chờ giải ngân',
+      successful: 'Thành công',
       failed: 'Thất bại',
       canceled: 'Đã dừng',
     };
 
     if (outcome === 'successful') {
-      await applyTrustEvent(pool, {
-        userId: project.owner_id,
-        reason: 'campaign_completed',
-        referenceId: project.id,
-        note: `Chủ dự án đánh dấu hoàn thành chiến dịch “${project.title}”.`,
-        createdAt: project.completed_at || new Date(),
-      });
-      const payout = await createPendingPayout(pool, project);
-      const amountText = Number(project.current_amount).toLocaleString('vi-VN');
-      const payoutText = payout
-        ? ` Yêu cầu giải ngân ${Number(payout.amount).toLocaleString('vi-VN')}đ đã được tạo và chỉ được duyệt từ ngày ${vnDate(project.end_date)}.`
-        : '';
-      await notifyStakeholders(pool, project, {
-        type: 'payout',
-        content: `Chiến dịch “${project.title}” đã đạt mục tiêu với ${amountText}đ, ngừng nhận tài trợ và chuyển sang trạng thái “Chờ giải ngân”.${payoutText}`,
-        ownerContent: `Dự án “${project.title}” đã được đánh dấu đạt mục tiêu và chuyển sang trạng thái “Chờ giải ngân”.${payoutText}`,
-        adminContent: `Dự án “${project.title}” đã được đánh dấu đạt mục tiêu và đang chờ giải ngân.${payoutText}`,
-        adminLink: '/admin/giai-ngan',
+      if (current.status !== 'active') {
+        throw new ApiError(
+          400,
+          'Chỉ có thể đánh dấu thành công khi chiến dịch đang gây quỹ và đã đạt ngưỡng 150% mục tiêu.',
+        );
+      }
+      // Chỉ chốt sớm khi tổng cam kết đã đạt ngưỡng thành công (mặc định 150%).
+      const result = await settleProject(req.params.id, {
+        early: true,
         actorId: req.user.id,
       });
-    } else {
-      await notifyStakeholders(pool, project, {
-        type: 'project',
-        content: `Chiến dịch “${project.title}” đã kết thúc với trạng thái ${labels[outcome]}.`,
-        ownerContent: `Dự án “${project.title}” đã được cập nhật sang trạng thái ${labels[outcome]}.`,
-        adminContent: `Dự án “${project.title}” đã kết thúc với trạng thái ${labels[outcome]}.`,
-        adminLink: '/admin/du-an',
-        actorId: req.user.id,
+      return res.json({
+        project: mapProject(result.project),
+        message:
+          'Chiến dịch đã đạt ngưỡng thành công và chuyển sang giai đoạn nhận tiền. Email thanh toán kèm mã QR đã được gửi cho nhà tài trợ.',
       });
     }
 
+    if (current.status === 'active') {
+      const result = await failProject(req.params.id, {
+        status: outcome,
+        actorId: req.user.id,
+        reason: 'Chủ dự án kết thúc chiến dịch sớm.',
+      });
+      return res.json({
+        project: mapProject(result.project),
+        message: `Đã kết thúc chiến dịch với trạng thái ${labels[outcome]}. Các cam kết đã được hủy.`,
+      });
+    }
+
+    // Bản nháp / chờ duyệt: chỉ đổi trạng thái, chưa phát sinh cam kết.
+    const { rows } = await query(
+      `update projects
+          set status = $1::project_status, completed_at = now(), updated_at = now()
+        where id = $2
+        returning *`,
+      [outcome, req.params.id],
+    );
+    await notify(pool, rows[0].owner_id, {
+      type: 'project',
+      content: `Dự án “${rows[0].title}” đã được chuyển sang trạng thái ${labels[outcome]}.`,
+      link: `/quan-ly/${rows[0].id}`,
+    });
     res.json({
-      project: mapProject(project),
+      project: mapProject(rows[0]),
       message: `Đã cập nhật trạng thái: ${labels[outcome]}.`,
     });
   }),
@@ -857,6 +895,10 @@ router.post(
   asyncHandler(async (req, res) => {
     await assertCanManage(pool, req.params.id, req.user);
     const body = parse(updatePostSchema, req.body);
+    body.content = sanitizeRichText(body.content);
+    if (stripHtml(body.content).length < 10) {
+      throw new ApiError(400, 'Nội dung bản tin tối thiểu 10 ký tự.');
+    }
     const imageUrls = body.image_urls.map((value) => normalizeContentImage(value));
 
     const { rows } = await query(
@@ -866,20 +908,10 @@ router.post(
     );
 
     const project = await query(
-      `select title, owner_id, status, (current_date <= end_date) as on_time
-         from projects where id = $1`,
+      `select title, owner_id, status from projects where id = $1`,
       [req.params.id],
     );
     const projectRow = project.rows[0];
-    if (projectRow.on_time && ['active', ...SUCCESS_STATUSES].includes(projectRow.status)) {
-      await applyTrustEvent(pool, {
-        userId: projectRow.owner_id,
-        reason: 'progress_update_on_time',
-        referenceId: rows[0].id,
-        note: `Cập nhật tiến độ “${body.title}” được đăng đúng hạn.`,
-        createdAt: rows[0].created_at,
-      });
-    }
     await notifyAudience(pool, req.params.id, {
       type: 'update',
       content: `Dự án “${projectRow.title}” vừa có bản tin mới: ${body.title}.`,
@@ -1018,7 +1050,8 @@ router.post(
 );
 
 // ============================================================
-// POST /api/projects/:id/pledges — tài trợ
+// POST /api/projects/:id/pledges — ghi nhận cam kết tài trợ
+// Nhà tài trợ chỉ cần đăng nhập; chưa thanh toán ở bước này.
 // ============================================================
 router.post(
   '/:id/pledges',
@@ -1026,11 +1059,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = parse(pledgeSchema, req.body);
     if (req.user.role === 'admin') throw new ApiError(403, 'Quản trị viên không thực hiện tài trợ.');
-    if (body.method !== 'VNPay') {
-      throw new ApiError(400, 'Hiện chỉ hỗ trợ thanh toán qua VNPay. Vui lòng chọn VNPay.');
-    }
-
-    const txnRef = createTransactionRef();
+    const ipAddress = clientIp(req);
 
     const result = await withTransaction(async (client) => {
       const projectResult = await client.query('select * from projects where id = $1 for update', [req.params.id]);
@@ -1045,6 +1074,16 @@ router.post(
       }
       if (project.status !== 'active') throw new ApiError(400, 'Dự án không ở trạng thái đang gây quỹ.');
       if (project.end_date < today()) throw new ApiError(400, 'Chiến dịch đã hết hạn.');
+
+      const existed = await client.query(
+        'select id from pledges where project_id = $1 and backer_id = $2',
+        [req.params.id, req.user.id],
+      );
+      if (existed.rowCount) {
+        throw new ApiError(409, 'Bạn đã cam kết tài trợ cho dự án này. Mỗi nhà tài trợ chỉ được cam kết một lần cho mỗi dự án.', {
+          code: 'ALREADY_PLEDGED',
+        });
+      }
 
       let reward = null;
       if (body.reward_id) {
@@ -1070,63 +1109,60 @@ router.post(
         trustScore: req.user.trust_score,
         kycStatus: req.user.kyc_status,
         backerCreatedAt: req.user.created_at,
-        method: body.method,
+        method: 'VNPay',
+        ipAddress,
       });
-      const risk = fraud.score;
+      const risk = Number(fraud.score) || 0;
 
-      const pledgeResult = await client.query(
-        `insert into pledges (project_id, backer_id, reward_id, amount, is_anonymous, status)
-         values ($1, $2, $3, $4, $5, 'pending') returning *`,
-        [req.params.id, req.user.id, body.reward_id || null, body.amount, body.is_anonymous],
-      );
-      const pledge = pledgeResult.rows[0];
-
-      await client.query(
-        `insert into transactions (pledge_id, project_id, type, amount, method, gateway_ref, status)
-         values ($1, $2, 'payment', $3, $4, $5, 'pending')`,
-        [pledge.id, req.params.id, body.amount, body.method, txnRef],
-      );
-
-      const paymentUrl = buildPaymentUrl({
-        amount: body.amount,
-        txnRef,
-        ipAddr: req.headers['x-forwarded-for'] || req.ip,
-        orderInfo: `ThanhToanTaiTro_${txnRef}`,
-        baseUrl: requestBaseUrl(req),
-      });
-
-      if (risk >= 60) {
-        await client.query(
-          `insert into fraud_flags (entity_type, entity_id, risk_score, reason, evidence, model_version)
-           values ('pledge', $1, $2, $3, $4::jsonb, $5)`,
-          [pledge.id, risk, fraud.summary, JSON.stringify(fraud), fraud.model_version],
+      let pledge;
+      try {
+        const pledgeResult = await client.query(
+          `insert into pledges
+             (project_id, backer_id, reward_id, amount, is_anonymous, status,
+              commitment_accepted_at, ip_address)
+           values ($1, $2, $3, $4, $5, 'committed', now(), $6::inet)
+           returning *`,
+          [req.params.id, req.user.id, body.reward_id || null, body.amount, body.is_anonymous, ipAddress],
         );
-        await notifyAdmins(client, {
-          type: 'fraud',
-          content: `AI gắn cờ giao dịch ${Number(body.amount).toLocaleString('vi-VN')}đ của ${req.user.full_name}: ${fraud.summary}`,
-          link: '/admin/gian-lan',
-        });
+        pledge = pledgeResult.rows[0];
+      } catch (err) {
+        if (err?.code === '23505') {
+          throw new ApiError(409, 'Bạn đã cam kết tài trợ cho dự án này. Mỗi nhà tài trợ chỉ được cam kết một lần cho mỗi dự án.', {
+            code: 'ALREADY_PLEDGED',
+          });
+        }
+        throw err;
       }
 
       const updated = await client.query('select * from projects where id = $1', [req.params.id]);
-      return {
-        pledge,
-        project: updated.rows[0],
-        paymentUrl,
-        risk,
-        fraud,
-      };
+      return { pledge, project: updated.rows[0], risk, fraud };
     });
+
+    // Gọi sau khi transaction đã commit: việc khóa tài khoản (nếu tái phạm)
+    // không nằm trong cùng transaction với cam kết.
+    if (result.risk >= 60) {
+      try {
+        await handleSuspiciousUser(pool, {
+          userId: req.user.id,
+          reason: result.fraud.summary,
+          riskScore: result.risk,
+          signals: result.fraud.signals,
+          entityType: 'pledge',
+          entityId: result.pledge.id,
+          modelVersion: result.fraud.model_version,
+        });
+      } catch (err) {
+        console.error('[fraud] Không gắn cờ được cam kết:', err.message);
+      }
+    }
 
     res.status(201).json({
       pledge: { ...result.pledge, amount: Number(result.pledge.amount) },
       project: mapProject(result.project),
-      txn_ref: txnRef,
-      payment_url: result.paymentUrl,
-      payment_mode: isVnpayMock() ? 'mock' : 'vnpay',
       risk: result.risk,
       fraud: result.fraud,
-      message: 'Đang chuyển đến cổng thanh toán VNPay…',
+      message:
+        'Đã ghi nhận cam kết tài trợ. Bạn chưa cần thanh toán ngay — khi dự án đạt ngưỡng thành công và kết thúc gây quỹ, GâyQuỹ+ sẽ gửi email kèm mã QR thanh toán trong 5 ngày.',
     });
   }),
 );
@@ -1226,7 +1262,7 @@ router.post(
     const access = await assertOwner(pool, req.params.id, req.user);
     const body = parse(collaboratorSchema, req.body);
     const userResult = await query(
-      `select id, full_name, email, role, status from users where lower(email) = $1`,
+      `select id, full_name, email, role, status, trust_score from users where lower(email) = $1`,
       [body.email.toLowerCase()],
     );
     const invitee = userResult.rows[0];
@@ -1236,6 +1272,13 @@ router.post(
     }
     if (invitee.status === 'locked') throw new ApiError(400, 'Tài khoản này đang bị khóa.');
     if (invitee.role === 'admin') throw new ApiError(400, 'Không thể mời quản trị viên làm cộng tác viên.');
+    if (Number(invitee.trust_score) < 90) {
+      throw new ApiError(403, 'Người này chưa đủ điểm tín nhiệm để làm cộng tác viên.', {
+        code: 'TRUST_REQUIRED',
+        required: 90,
+        current: Number(invitee.trust_score),
+      });
+    }
 
     const existed = await query(
       'select 1 from project_collaborators where project_id = $1 and user_id = $2',
@@ -1398,23 +1441,31 @@ router.post(
 
     const result = await withTransaction(async (client) => {
       const projectResult = await client.query('select * from projects where id = $1 for update', [req.params.id]);
+      if (!projectResult.rowCount) throw new ApiError(404, 'Không tìm thấy dự án.');
       const project = projectResult.rows[0];
-      if (!SUCCESS_STATUSES.includes(project.status)) {
-        throw new ApiError(400, 'Dự án chưa hoàn thành nên chưa thể yêu cầu giải ngân.');
-      }
-      if (project.end_date > today()) {
+      if (!PAYOUT_READY_STATUSES.includes(project.status)) {
         throw new ApiError(
           400,
-          `Chỉ được giải ngân khi chiến dịch tới hạn vào ngày ${vnDate(project.end_date)}.`,
+          project.status === 'payment_collection'
+            ? 'Dự án đang nhận tiền, chưa thể giải ngân. Vui lòng chờ hết hạn thanh toán 5 ngày.'
+            : 'Dự án chưa hoàn thành nên chưa thể yêu cầu giải ngân.',
         );
       }
 
       const paid = await client.query(
+        `select coalesce(sum(amount), 0)::numeric as total
+           from pledges where project_id = $1 and status = 'paid'`,
+        [req.params.id],
+      );
+      const requested = await client.query(
         `select coalesce(sum(amount), 0)::numeric as total from transactions
           where project_id = $1 and type = 'payout' and status in ('pending', 'success')`,
         [req.params.id],
       );
-      const available = Number(project.current_amount) - Number(paid.rows[0].total);
+      const available = Number(paid.rows[0].total) - Number(requested.rows[0].total);
+      if (available < 1) {
+        throw new ApiError(400, 'Dự án chưa có khoản tiền nào khả dụng để giải ngân.');
+      }
       if (body.amount > available) {
         throw new ApiError(400, `Số dư khả dụng chỉ còn ${available.toLocaleString('vi-VN')}đ.`);
       }
@@ -1422,7 +1473,7 @@ router.post(
       const inserted = await client.query(
         `insert into transactions (project_id, type, amount, method, gateway_ref, status)
          values ($1, 'payout', $2, 'bank_transfer', $3, 'pending') returning *`,
-        [req.params.id, body.amount, `PAYOUT-REQ-${Date.now()}`],
+        [req.params.id, body.amount, `PAYOUT-REQ-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`],
       );
 
       const amountText = Number(body.amount).toLocaleString('vi-VN');

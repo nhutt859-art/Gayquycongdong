@@ -15,6 +15,7 @@ import {
 import {
   formatDate,
   kycVi,
+  pledgeStatusColor,
   pledgeStatusVi,
   roleVi,
   transactionStatusText,
@@ -385,7 +386,7 @@ export default function Profile() {
 
       {needKyc && !verified && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          ⛔ Bạn cần xác thực danh tính (KYC) trước khi tạo dự án. Hãy bấm{' '}
+          ⛔ Bạn cần đủ <b>100 điểm tín nhiệm</b> để tạo dự án. Xác thực danh tính (KYC) cộng <b>+25 điểm</b>. Bấm{' '}
           <button className="link font-semibold" onClick={submitNeedKyc}>xác thực danh tính</button> để gửi hồ sơ.
         </div>
       )}
@@ -472,7 +473,7 @@ export default function Profile() {
               <span className={`badge ${currentUser.email_verified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
                 {currentUser.email_verified ? 'Email đã xác thực' : 'Email chưa xác thực'}
               </span>
-              <span className="badge bg-slate-100">Tin cậy {Math.round(Number(currentUser.trust_score))}/100</span>
+              <span className="badge bg-slate-100">{Math.round(Number(currentUser.trust_score))} điểm tín nhiệm</span>
             </div>
 
             {trust && (
@@ -563,10 +564,10 @@ export default function Profile() {
               <div className="text-sm font-semibold">Xác thực danh tính</div>
               <p className="mt-1 text-xs text-slate-500">
                 {verified
-                  ? 'Tài khoản đã xác thực, đủ điều kiện tạo dự án gây quỹ.'
+                  ? 'Tài khoản đã xác thực danh tính (+25 điểm tín nhiệm).'
                   : pending
                     ? 'Hồ sơ CCCD/hộ chiếu đã được tiếp nhận và đang chờ bạn xác thực email để hoàn tất.'
-                    : 'Xác thực bằng CCCD hoặc hộ chiếu: nhập thông tin, tải ảnh giấy tờ, kiểm tra trùng số giấy tờ và gửi email xác thực tới bạn.'}
+                    : 'Xác thực bằng CCCD hoặc hộ chiếu để cộng +25 điểm tín nhiệm. Nhà tài trợ không bắt buộc KYC.'}
               </p>
               {verified && kycSummary?.verified_at && (
                 <p className="mt-1 text-xs text-emerald-700">Đã xác thực ngày {formatDate(kycSummary.verified_at)}.</p>
@@ -704,36 +705,79 @@ export default function Profile() {
               )}
               <div className="mt-2 divide-y">
                 {pledges.map((p) => (
-                  <div key={p.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-sm">
-                    <div className="min-w-0">
-                      <Link to={`/du-an/${p.project_id}`} className="font-semibold link">
-                        {p.cover_emoji} {p.project_title}
-                      </Link>
-                      <div className="text-xs text-slate-500">
-                        {formatDate(p.created_at)} · {p.reward_title || 'Tài trợ tự do'} · {p.method || '—'}
-                      </div>
-                      {p.transaction_status && (
-                        <div className="text-[11px] text-slate-400">
-                          Giao dịch: {transactionStatusText({ status: p.transaction_status })}
+                  <div key={p.id} className="space-y-2 py-3 text-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <Link to={`/du-an/${p.project_id}`} className="font-semibold link">
+                          {p.cover_emoji} {p.project_title}
+                        </Link>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {p.project_code && <span className="badge bg-slate-100 text-slate-600">{p.project_code}</span>}
+                          {p.project_status && <StatusBadge status={p.project_status} />}
                         </div>
-                      )}
-                    </div>
-                    <div className="text-right">
-                      <b>{vnd(p.amount)}</b>
-                      <div>
-                        <span
-                          className={`badge ${
-                            p.status === 'paid'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : p.status === 'refunded'
-                                ? 'bg-blue-100 text-blue-700'
-                                : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {pledgeStatusVi[p.status] || p.status}
-                        </span>
+                        <div className="mt-1 text-xs text-slate-500">
+                          {formatDate(p.created_at)} · {p.reward_title || 'Tài trợ tự do'} · {p.method || '—'}
+                        </div>
+                        {p.transaction_status && (
+                          <div className="text-[11px] text-slate-400">
+                            Giao dịch: {transactionStatusText({ status: p.transaction_status })}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-right">
+                        <b>{vnd(p.amount)}</b>
+                        <div>
+                          <span className={`badge ${pledgeStatusColor(p.status)}`}>
+                            {pledgeStatusVi[p.status] || p.status}
+                          </span>
+                        </div>
                       </div>
                     </div>
+
+                    {p.status === 'payment_due' && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          {p.qr_url && (
+                            <img
+                              src={p.qr_url}
+                              alt="Mã QR thanh toán cam kết"
+                              className="h-24 w-24 rounded-lg border border-amber-200 bg-white p-1"
+                              loading="lazy"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1 text-xs text-amber-800">
+                            <b>Dự án đã thành công — cam kết của bạn đến hạn thanh toán.</b>
+                            <div className="mt-1">
+                              Hạn thanh toán <b>{formatDate(p.payment_due_at || p.payment_deadline)}</b>. Hệ thống nhắc
+                              sau 2 ngày; quá hạn bạn bị trừ 10 điểm tín nhiệm.
+                            </div>
+                            {p.reminded_at && <div className="mt-0.5">Đã nhắc thanh toán {formatDate(p.reminded_at)}.</div>}
+                            {p.payment_url && (
+                              <a href={p.payment_url} className="btn-primary mt-2 inline-block text-xs">
+                                Thanh toán qua VNPay
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {p.status === 'committed' && (
+                      <div className="text-[11px] text-slate-500">
+                        Bạn chưa cần thanh toán. Cam kết chỉ được thu khi dự án đạt ngưỡng 150% mục tiêu.
+                      </div>
+                    )}
+                    {p.status === 'paid' && (
+                      <div className="text-[11px] text-emerald-700">
+                        ✓ Đã thanh toán{p.paid_at ? ` ngày ${formatDate(p.paid_at)}` : ''}. Cảm ơn bạn đã đồng hành!
+                      </div>
+                    )}
+                    {p.status === 'defaulted' && (
+                      <div className="text-[11px] text-red-600">
+                        Cam kết quá hạn thanh toán. Bạn đã bị trừ 10 điểm tín nhiệm; nếu điểm dưới 50, tài khoản sẽ bị
+                        khóa.
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

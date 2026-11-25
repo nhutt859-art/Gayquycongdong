@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import QRCode from 'qrcode';
 import { query } from '../db.js';
 import { ApiError, asyncHandler } from '../lib/errors.js';
+import { clientIp } from '../lib/ip.js';
 import { requireAuth } from '../middleware/auth.js';
 import {
   isVnpayConfigured,
@@ -9,7 +11,13 @@ import {
   verifyVnpayQuery,
   vnpayDate,
 } from '../services/vnpay.js';
-import { amountInVnpayUnits, failVnpayPayment, finalizeVnpayPayment } from '../services/pledge-payments.js';
+import {
+  amountInVnpayUnits,
+  createPledgePayment,
+  failVnpayPayment,
+  finalizeVnpayPayment,
+} from '../services/pledge-payments.js';
+import { paymentLink, paymentQrUrl, verifyPaymentToken } from '../services/payment-links.js';
 
 const router = Router();
 
@@ -22,6 +30,13 @@ function appUrl() {
 function resultUrl(txnRef, result) {
   const url = new URL(`${appUrl()}${RESULT_PATH}`);
   if (txnRef) url.searchParams.set('txn_ref', txnRef);
+  if (result) url.searchParams.set('result', result);
+  return url.toString();
+}
+
+function paymentResultUrl(pledgeId, result) {
+  const url = new URL(`${appUrl()}${RESULT_PATH}`);
+  if (pledgeId) url.searchParams.set('pledge_id', pledgeId);
   if (result) url.searchParams.set('result', result);
   return url.toString();
 }
@@ -48,6 +63,31 @@ function money(value) {
   return `${Number(value || 0).toLocaleString('vi-VN')}đ`;
 }
 
+function paymentNotice(res, status, title, message) {
+  res.status(status).type('html').send(`<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)} — GâyQuỹ+</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f1f5f9; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: #0f172a; padding: 20px; }
+    .card { width: 100%; max-width: 440px; background: #fff; border-radius: 18px; box-shadow: 0 18px 50px rgba(15, 23, 42, .12); padding: 28px; text-align: center; }
+    h1 { font-size: 19px; margin: 0 0 10px; }
+    p { font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 18px; }
+    a { display: inline-block; background: #047857; color: #fff; text-decoration: none; padding: 12px 18px; border-radius: 10px; font-weight: 700; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(message)}</p>
+    <a href="${escapeHtml(appUrl())}">Về GâyQuỹ+</a>
+  </div>
+</body>
+</html>`);
+}
+
 function isSuccessResponse(input) {
   return String(input.vnp_ResponseCode || '') === '00' && String(input.vnp_TransactionStatus || '') === '00';
 }
@@ -62,6 +102,102 @@ router.get('/config', (_req, res) => {
     provider: 'VNPay',
   });
 });
+
+// ============================================================
+// GET /api/payments/pay/:pledgeId?token=... — mở cổng thanh toán
+// Liên kết trong email/QR có token ký, không cần đăng nhập.
+// ============================================================
+router.get('/pay/:pledgeId', async (req, res) => {
+  const token = verifyPaymentToken(req.query.token);
+  if (!token || token.pledgeId !== req.params.pledgeId) {
+    return paymentNotice(
+      res,
+      400,
+      'Liên kết thanh toán không hợp lệ',
+      'Liên kết đã hết hạn hoặc không đúng. Vui lòng mở lại email cam kết hoặc đăng nhập để thanh toán.',
+    );
+  }
+
+  try {
+    const result = await createPledgePayment(req.params.pledgeId, {
+      ipAddr: clientIp(req),
+      baseUrl: requestBaseUrl(req),
+    });
+    if (result.alreadyPaid) {
+      return res.redirect(paymentResultUrl(req.params.pledgeId, 'success'));
+    }
+    return res.redirect(result.paymentUrl);
+  } catch (err) {
+    const status = err instanceof ApiError ? err.status : 500;
+    return paymentNotice(
+      res,
+      status,
+      'Không thể mở cổng thanh toán',
+      err instanceof ApiError ? err.message : 'Đã xảy ra lỗi, vui lòng thử lại sau.',
+    );
+  }
+});
+
+// ============================================================
+// GET /api/payments/qr/:pledgeId?token=... — ảnh QR trong email
+// QR trỏ tới trang thanh toán có token ký ở trên.
+// ============================================================
+router.get('/qr/:pledgeId', async (req, res) => {
+  const token = verifyPaymentToken(req.query.token);
+  if (!token || token.pledgeId !== req.params.pledgeId) {
+    return res.status(400).type('text').send('Liên kết QR không hợp lệ hoặc đã hết hạn.');
+  }
+
+  try {
+    const png = await QRCode.toBuffer(paymentLink(req.params.pledgeId, { token: req.query.token }), {
+      type: 'png',
+      width: 480,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+    res.set('Cache-Control', 'private, max-age=300');
+    return res.type('png').send(png);
+  } catch (err) {
+    console.error('[payment] Không tạo được QR:', err.message);
+    return res.status(500).type('text').send('Không tạo được mã QR.');
+  }
+});
+
+// ============================================================
+// GET /api/payments/pledge/:pledgeId — lấy liên kết thanh toán cho chính mình
+// ============================================================
+router.get(
+  '/pledge/:pledgeId',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { rows } = await query(
+      `select pl.id, pl.amount, pl.status, pl.payment_due_at, pl.backer_id,
+              p.id as project_id, p.title as project_title, p.project_code,
+              p.status as project_status, p.payment_deadline
+         from pledges pl
+         join projects p on p.id = pl.project_id
+        where pl.id = $1`,
+      [req.params.pledgeId],
+    );
+    if (!rows.length) throw new ApiError(404, 'Không tìm thấy cam kết tài trợ.');
+    const pledge = rows[0];
+    if (pledge.backer_id !== req.user.id && req.user.role !== 'admin') {
+      throw new ApiError(403, 'Bạn không có quyền xem cam kết này.');
+    }
+
+    const payable =
+      pledge.status === 'payment_due' && pledge.project_status === 'payment_collection';
+    res.json({
+      pledge: {
+        ...pledge,
+        amount: Number(pledge.amount),
+        payment_url: payable ? paymentLink(pledge.id) : null,
+        qr_url: payable ? paymentQrUrl(pledge.id) : null,
+      },
+    });
+  }),
+);
 
 // ============================================================
 // GET /api/payments/vnpay/return — trình duyệt quay về sau khi thanh toán

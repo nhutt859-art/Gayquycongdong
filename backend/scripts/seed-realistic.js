@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { trainModel, predictAllProjects } from '../src/services/ai-model.js';
 import { refreshRecommendations } from '../src/services/ai.js';
 import { closePool } from '../src/db.js';
-import { backfillTrustEvents, preserveTrustScores, recomputeTrustScores } from '../src/services/trust.js';
+import { backfillTrustEvents, recomputeTrustScores } from '../src/services/trust.js';
 
 const { Client } = pg;
 const APPLY = process.argv.includes('--apply');
@@ -51,6 +51,14 @@ const rng = mulberry32(20261105);
 const rand = () => rng();
 const randInt = (min, max) => Math.floor(rand() * (max - min + 1)) + min;
 const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+const shuffle = (arr) => {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+};
 const chance = (p) => rand() < p;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 const roundTo = (n, step = 10_000) => Math.max(step, Math.round(n / step) * step);
@@ -260,6 +268,31 @@ function buildUsers() {
       quality: test.quality,
       categoryBias: 0,
       seedKind: 'test',
+    });
+  }
+
+  // Ba tài khoản mới dùng chung một IP, tạo cam kết lớn trong vài phút để
+  // mô hình gian lận có bằng chứng "trùng IP + tài khoản mới". Mỗi tài khoản
+  // chỉ cam kết một lần cho dự án nên không vi phạm ràng buộc mới.
+  const sharedIp = '203.0.113.66';
+  for (let i = 1; i <= 3; i += 1) {
+    users.push({
+      id: uuid('10000000', seq++),
+      full_name: `Tài khoản nghi vấn ${i}`,
+      email: `nghi.van.${i}@gayquy.vn`,
+      password_hash: PASSWORD_HASH,
+      phone: `09${randInt(10000000, 99999999)}`,
+      role: 'backer',
+      kyc_status: 'none',
+      trust_score: 28 + i,
+      status: 'active',
+      email_verified_at: null,
+      created_at: daysAgo(1),
+      signup_ip: sharedIp,
+      last_login_ip: sharedIp,
+      quality: 0.2,
+      categoryBias: 0,
+      seedKind: 'suspicious',
     });
   }
 
@@ -570,15 +603,25 @@ function buildPledges(projects, users, rewards) {
     else if (project.status === 'canceled') target = project.goal_amount * (project.progress ?? 0.3);
     if (target < 50_000) continue;
 
-    const n = clamp(Math.round(Math.sqrt(target / 1_000_000) * 2.2), 4, 46);
     const projectRewards = rewardsByProject.get(project.id) || [];
     const start = new Date(project.start_date);
     const end = new Date(project.end_date);
     const maxTime = project.status === 'active' ? new Date(Math.min(end.getTime(), NOW.getTime())) : end;
-    const eligibleBackers = backerPool.filter(
-      (backer) => backer.id !== project.owner.id && new Date(backer.created_at).getTime() < maxTime.getTime(),
-    );
+    const eligibleBackers = [
+      ...new Map(
+        backerPool
+          .filter(
+            (backer) =>
+              backer.id !== project.owner.id &&
+              new Date(backer.created_at).getTime() < maxTime.getTime(),
+          )
+          .map((backer) => [backer.id, backer]),
+      ).values(),
+    ];
     if (!eligibleBackers.length) continue;
+    // Mỗi nhà tài trợ chỉ được cam kết một lần cho một dự án.
+    const n = clamp(Math.round(Math.sqrt(target / 1_000_000) * 2.2), 4, Math.min(46, eligibleBackers.length));
+    const selectedBackers = shuffle(eligibleBackers).slice(0, n);
     let remaining = Math.round(target / 10_000) * 10_000;
     const amounts = [];
     for (let i = 0; i < n - 1; i += 1) {
@@ -592,8 +635,8 @@ function buildPledges(projects, users, rewards) {
     }
     amounts.push(Math.max(10_000, roundTo(remaining, 10_000)));
 
-    for (const amount of amounts) {
-      const backer = pick(eligibleBackers);
+    for (const [index, amount] of amounts.entries()) {
+      const backer = selectedBackers[index];
       const earliest = Math.max(start.getTime(), new Date(backer.created_at).getTime());
       const fraction = Math.pow(rand(), 1.45);
       const ts = randomHour(new Date(earliest + fraction * (maxTime.getTime() - earliest)));
@@ -624,16 +667,18 @@ function buildPledges(projects, users, rewards) {
     }
   }
 
-  // Vài giao dịch đáng ngờ, có cùng tài khoản và thời điểm để mô hình gian lận có bằng chứng.
+  // Ba giao dịch lớn trong vài phút từ ba tài khoản mới dùng chung IP.
+  // Mỗi tài khoản cam kết một lần nên dữ liệu vẫn hợp lệ với ràng buộc mới,
+  // đồng thời đủ bằng chứng cho các tín hiệu gian lận trùng IP/tài khoản mới.
   const suspiciousProject = projects.find((p) => p.status === 'active') || projects[0];
-  const suspiciousBacker = backers.find((u) => u.trust_score < 45) || backers[0];
-  if (suspiciousProject && suspiciousBacker && suspiciousProject.owner.id !== suspiciousBacker.id) {
-    for (let i = 0; i < 3; i += 1) {
+  const suspiciousBackers = users.filter((u) => u.seedKind === 'suspicious').slice(0, 3);
+  if (suspiciousProject && suspiciousBackers.length) {
+    for (const [i, backer] of suspiciousBackers.entries()) {
       const ts = new Date(NOW.getTime() - 4 * 60_000 + i * 45_000);
       pledges.push({
         id: uuid('40000000', seq++),
         project_id: suspiciousProject.id,
-        backer_id: suspiciousBacker.id,
+        backer_id: backer.id,
         reward_id: null,
         amount: 60_000_000 + i * 10_000_000,
         is_anonymous: i === 2,
@@ -641,6 +686,7 @@ function buildPledges(projects, users, rewards) {
         created_at: ts,
         method: 'VNPay',
         suspicious: true,
+        shared_ip: true,
       });
     }
   }
@@ -1016,7 +1062,12 @@ function buildFraudFlags(projects, pledges, users) {
     if (pledge.is_anonymous) signals.push({ code: 'anonymous_high', label: 'Tài trợ ẩn danh số tiền lớn', points: 10, evidence: `Giao dịch ẩn danh ${Math.round(pledge.amount / 1_000_000)} triệu đồng.`, severity: 'medium' });
     if (Number(backer.trust_score) < 45) signals.push({ code: 'trust_low', label: 'Điểm tín nhiệm thấp', points: 10, evidence: `Điểm tín nhiệm ${Math.round(backer.trust_score)}/100.`, severity: 'medium' });
     if (backer.kyc_status !== 'verified') signals.push({ code: 'unverified_high', label: 'Tài khoản chưa KYC tài trợ số tiền lớn', points: 8, evidence: `Giao dịch ${Math.round(pledge.amount / 1_000_000)} triệu từ tài khoản chưa xác thực.`, severity: 'medium' });
-    if (pledge.suspicious) signals.push({ code: 'velocity_10m', label: 'Nhiều giao dịch trong thời gian ngắn', points: 26, evidence: 'Ba giao dịch lớn liên tiếp trong vòng 5 phút từ cùng một tài khoản.', severity: 'critical' });
+    if (pledge.suspicious) {
+      signals.push({ code: 'shared_ip_new_accounts', label: 'Trùng IP, tài khoản mới', points: 26, evidence: 'Ba tài khoản mới dùng chung một IP cam kết số tiền lớn trong vòng 5 phút.', severity: 'critical' });
+      if (backer.created_at && NOW - new Date(backer.created_at).getTime() < 3 * DAY) {
+        signals.push({ code: 'account_age', label: 'Tài khoản dưới 3 ngày', points: 12, evidence: 'Tài khoản được tạo chưa đầy 3 ngày trước khi cam kết.', severity: 'high' });
+      }
+    }
     if (pledge.amount >= 50_000_000) signals.push({ code: 'round_amount', label: 'Số tiền tròn lớn', points: 5, evidence: `Giao dịch ${Math.round(pledge.amount / 1_000_000)} triệu đồng.`, severity: 'low' });
     if (!signals.length) continue;
     const score = Math.round(clamp(8 + signals.reduce((s, x) => s + x.points, 0), 0, 98));
@@ -1343,8 +1394,12 @@ async function main() {
 
   await insertRows(client, 'users', [
     'id', 'full_name', 'email', 'password_hash', 'phone', 'role', 'kyc_status',
-    'trust_score', 'status', 'email_verified_at', 'created_at',
-  ], users);
+    'trust_score', 'status', 'email_verified_at', 'created_at', 'signup_ip', 'last_login_ip',
+  ], users.map((user) => ({
+    ...user,
+    signup_ip: user.signup_ip || null,
+    last_login_ip: user.last_login_ip || null,
+  })));
 
   await insertRows(client, 'categories', ['id', 'name', 'description'], CATEGORIES.map((c) => ({
     id: c.id,
@@ -1429,13 +1484,12 @@ async function main() {
     'id', 'project_id', 'reporter_id', 'reason', 'status', 'created_at',
   ], reports);
 
-  // Sinh sự kiện tín nhiệm từ dữ liệu vừa tạo và giữ nguyên điểm seed.
+  // Sinh sự kiện tín nhiệm từ dữ liệu vừa tạo.
   console.log('Đang khởi tạo sự kiện tín nhiệm...');
   const trustBackfill = await backfillTrustEvents(client);
-  const legacyCount = await preserveTrustScores(client);
   await recomputeTrustScores(client);
   console.log(
-    `Tín nhiệm: ${Object.values(trustBackfill).reduce((sum, value) => sum + value, 0)} sự kiện, ${legacyCount} điểm kế thừa.`,
+    `Tín nhiệm: ${Object.values(trustBackfill).reduce((sum, value) => sum + value, 0)} sự kiện.`,
   );
 
   await client.query('COMMIT');

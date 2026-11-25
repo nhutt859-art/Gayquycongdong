@@ -11,6 +11,7 @@ import {
   Spinner,
 } from '../components/ui';
 import { addDaysISO, todayISO, vnd } from '../lib/format';
+import { RichText, RichTextEditor, richTextToPlain } from '../components/RichText';
 
 const EMOJIS = ['🌱', '🌊', '🎒', '💧', '🏮', '📚', '🚑', '🧵', '🌾', '❤️', '🏫', '🐾'];
 
@@ -18,7 +19,7 @@ const blankReward = () => ({ title: '', description: '', min_amount: '', quantit
 
 export default function CreateProject() {
   const nav = useNavigate();
-  const { categories, refreshSession, toast } = useApp();
+  const { categories, refreshSession, toast, currentUser } = useApp();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,6 +44,8 @@ export default function CreateProject() {
 
   const categoryId = form.category_id || categories[0]?.id || '';
   const categoryName = categories.find((c) => c.id === categoryId)?.name || '';
+  const trustScore = Number(currentUser?.trust_score || 0);
+  const needsTrust = !!currentUser && currentUser.role !== 'admin' && trustScore < 100;
 
   const filledRewards = useMemo(
     () => rewards.filter((r) => r.title.trim() || r.min_amount),
@@ -65,7 +68,7 @@ export default function CreateProject() {
         const data = await api.post('/ai/estimate', {
           category_id: categoryId,
           goal_amount: Number(form.goal_amount),
-          description: form.description.trim(),
+          description: richTextToPlain(form.description),
           rewards_count: filledRewards.length,
           start_date: form.start_date,
           end_date: form.end_date,
@@ -92,7 +95,7 @@ export default function CreateProject() {
   const validateStep1 = () => {
     if (form.title.trim().length < 10) return 'Tên chiến dịch tối thiểu 10 ký tự.';
     if (!categoryId) return 'Vui lòng chọn danh mục.';
-    if (form.description.trim().length < 30) return 'Mô tả chiến dịch tối thiểu 30 ký tự.';
+    if (richTextToPlain(form.description).length < 30) return 'Mô tả chiến dịch tối thiểu 30 ký tự.';
     return '';
   };
 
@@ -126,7 +129,7 @@ export default function CreateProject() {
     try {
       const data = await api.post('/projects', {
         title: form.title.trim(),
-        description: form.description.trim(),
+        description: form.description,
         category_id: categoryId,
         goal_amount: Number(form.goal_amount),
         start_date: form.start_date,
@@ -206,6 +209,15 @@ export default function CreateProject() {
     <div className="mx-auto max-w-3xl space-y-4">
       <PageHeader title="Tạo dự án gây quỹ" subtitle={`Bước ${step}/3 · Dự án sẽ được gửi duyệt trước khi công khai`} />
 
+      {needsTrust && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          ⛔ Bạn cần đủ <b>100 điểm tín nhiệm</b> để tạo dự án (hiện tại: {trustScore} điểm). Điểm được cộng từ xác
+          thực email (+60), hoàn thiện hồ sơ (+15), KYC (+25) và thanh toán cam kết thành công (+0,5 mỗi lần, tối đa 5
+          điểm/tháng).{' '}
+          <Link to="/ca-nhan" className="link font-semibold">Cập nhật hồ sơ ngay →</Link>
+        </div>
+      )}
+
       <div className="card p-5">
         <div className="flex gap-2 text-sm">
           {[[1, '1. Thông tin'], [2, '2. Mục tiêu & tri ân'], [3, '3. Xem lại']].map(([n, label]) => (
@@ -250,15 +262,16 @@ export default function CreateProject() {
               </div>
               <div className="sm:col-span-2">
                 <label className="text-sm font-semibold">Mô tả chiến dịch *</label>
-                <textarea
-                  className="input mt-1"
-                  rows="6"
-                  placeholder="Mục tiêu, đối tượng thụ hưởng, kế hoạch thực hiện, cách sử dụng kinh phí…"
-                  value={form.description}
-                  onChange={set('description')}
-                  maxLength={5000}
-                />
-                <div className="mt-1 text-xs text-slate-400">{form.description.length}/5000 ký tự (tối thiểu 30)</div>
+                <div className="mt-1">
+                  <RichTextEditor
+                    value={form.description}
+                    onChange={(html) => setForm((f) => ({ ...f, description: html }))}
+                    minHeight={240}
+                  />
+                </div>
+                <div className="mt-1 text-xs text-slate-400">
+                  {richTextToPlain(form.description).length}/5000 ký tự (tối thiểu 30) · chèn ảnh/video bằng URL.
+                </div>
               </div>
               <div className="sm:col-span-2">
                 <label className="text-sm font-semibold">Ảnh bìa (URL, không bắt buộc)</label>
@@ -266,7 +279,7 @@ export default function CreateProject() {
               </div>
             </div>
             <div className="flex justify-end">
-              <button className="btn-primary text-sm" onClick={next}>Tiếp tục →</button>
+              <button className="btn-primary text-sm disabled:opacity-50" onClick={next} disabled={needsTrust}>Tiếp tục →</button>
             </div>
           </div>
         )}
@@ -287,6 +300,12 @@ export default function CreateProject() {
                 <label className="text-sm font-semibold">Ngày kết thúc *</label>
                 <input type="date" className="input mt-1" value={form.end_date} min={form.start_date || todayISO()} onChange={set('end_date')} />
               </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-800">
+              Dự án chỉ được xem là <b>thành công khi tổng cam kết đạt 150% mục tiêu</b>
+              {Number(form.goal_amount) > 0 ? ` (${vnd(Math.round(Number(form.goal_amount) * 1.5))})` : ''}. Nhà tài trợ
+              chỉ thanh toán sau khi dự án thành công và kết thúc gây quỹ.
             </div>
 
             <div className="border-t pt-3">
@@ -370,7 +389,7 @@ export default function CreateProject() {
 
             <div className="flex justify-between gap-2">
               <button className="btn-ghost flex-1" onClick={() => { setStep(1); setError(''); }}>← Quay lại</button>
-              <button className="btn-primary flex-1" onClick={next}>Xem lại →</button>
+              <button className="btn-primary flex-1 disabled:opacity-50" onClick={next} disabled={needsTrust}>Xem lại →</button>
             </div>
           </div>
         )}
@@ -384,7 +403,7 @@ export default function CreateProject() {
                 <h2 className="text-lg font-bold">{form.title}</h2>
                 <div className="text-sm text-slate-500">{categoryName} · Mục tiêu {vnd(form.goal_amount)}</div>
                 <div className="text-xs text-slate-500">{form.start_date} → {form.end_date}</div>
-                <p className="whitespace-pre-line text-sm text-slate-600">{form.description}</p>
+                <RichText html={form.description} className="mt-1" />
               </div>
             </div>
 
@@ -409,7 +428,7 @@ export default function CreateProject() {
 
             <div className="flex justify-between gap-2">
               <button className="btn-ghost flex-1" onClick={() => { setStep(2); setError(''); }}>← Quay lại</button>
-              <button className="btn-primary flex-1 disabled:opacity-60" onClick={submit} disabled={busy}>
+              <button className="btn-primary flex-1 disabled:opacity-60" onClick={submit} disabled={busy || needsTrust}>
                 {busy ? <><Spinner className="mr-1 h-3 w-3" /> Đang gửi…</> : 'Gửi duyệt'}
               </button>
             </div>

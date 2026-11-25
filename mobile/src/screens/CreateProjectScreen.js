@@ -186,31 +186,27 @@ export default function CreateProjectScreen({ navigation, route }) {
     );
   }
 
-  if (currentUser.kyc_status !== 'verified') {
+  if (Number(currentUser.trust_score || 0) < 100) {
     return (
       <Screen topInset={topInset}>
         <Card style={{ padding: 22, alignItems: 'center' }}>
-          <Text style={{ fontSize: 42 }}>🪪</Text>
-          <Text style={{ fontSize: 18, fontWeight: '900', marginTop: 8 }}>Cần xác thực danh tính</Text>
+          <Text style={{ fontSize: 42 }}>⭐</Text>
+          <Text style={{ fontSize: 18, fontWeight: '900', marginTop: 8 }}>Cần 100 điểm tín nhiệm</Text>
           <Text style={{ fontSize: 12, color: colors.muted, textAlign: 'center', marginTop: 5, lineHeight: 18 }}>
-            Bạn cần xác thực danh tính bằng CCCD hoặc hộ chiếu trước khi tạo dự án gây quỹ. Hồ sơ được xác
-            thực qua email liên hệ.
+            Bạn hiện có {Math.round(Number(currentUser.trust_score || 0))} điểm. Điểm được cộng từ xác thực email
+            (+60), hoàn thiện hồ sơ (+15), KYC (+25) và thanh toán cam kết thành công (+0,5 mỗi lần, tối đa 5
+            điểm/tháng).
           </Text>
-          {currentUser.kyc_status === 'pending' ? (
-            <Text style={{ fontSize: 11, color: colors.amber, textAlign: 'center', marginTop: 6, lineHeight: 16 }}>
-              Hồ sơ KYC đang chờ xác thực email. Mở liên kết trong email đã gửi hoặc vào trang KYC để gửi lại.
-            </Text>
-          ) : null}
           <Button
-            title={currentUser.kyc_status === 'pending' ? 'Tiếp tục xác thực danh tính' : 'Xác thực danh tính ngay'}
-            icon="id-card-outline"
-            onPress={() => navigation.navigate('Kyc')}
+            title="Cập nhật hồ sơ"
+            icon="person-circle-outline"
+            onPress={() => navigation.navigate('MainTabs', { screen: 'ProfileTab' })}
             style={{ marginTop: 14, width: '100%' }}
           />
           <Button
-            title="Về trang cá nhân"
+            title="Về trang dự án của tôi"
             variant="ghost"
-            onPress={() => navigation.navigate('MainTabs', { screen: 'ProfileTab' })}
+            onPress={() => navigation.navigate('MyProjects')}
             style={{ marginTop: 8, width: '100%' }}
           />
         </Card>

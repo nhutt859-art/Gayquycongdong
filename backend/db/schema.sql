@@ -27,6 +27,7 @@ DROP TABLE IF EXISTS projects CASCADE;
 DROP TABLE IF EXISTS categories CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 
+DROP SEQUENCE IF EXISTS project_code_seq CASCADE;
 DROP TYPE IF EXISTS user_role CASCADE;
 DROP TYPE IF EXISTS kyc_status CASCADE;
 DROP TYPE IF EXISTS user_status CASCADE;
@@ -43,14 +44,20 @@ DROP TYPE IF EXISTS report_status CASCADE;
 CREATE TYPE user_role            AS ENUM ('backer', 'owner', 'admin');
 CREATE TYPE kyc_status           AS ENUM ('none', 'pending', 'verified');
 CREATE TYPE user_status          AS ENUM ('active', 'locked');
-CREATE TYPE project_status       AS ENUM ('draft', 'pending_review', 'active', 'successful', 'awaiting_disbursement', 'disbursed', 'in_progress', 'failed', 'canceled', 'suspended');
+CREATE TYPE project_status       AS ENUM ('draft', 'pending_review', 'active', 'payment_collection', 'successful', 'awaiting_disbursement', 'disbursed', 'in_progress', 'failed', 'canceled', 'suspended');
 CREATE TYPE collaborator_role    AS ENUM ('editor', 'moderator');
-CREATE TYPE pledge_status        AS ENUM ('pending', 'paid', 'refunded', 'failed');
+CREATE TYPE pledge_status        AS ENUM ('pending', 'committed', 'payment_due', 'paid', 'defaulted', 'canceled', 'refunded', 'failed');
 CREATE TYPE transaction_type     AS ENUM ('payment', 'refund', 'payout');
 CREATE TYPE transaction_status   AS ENUM ('pending', 'success', 'failed');
 CREATE TYPE fraud_entity_type    AS ENUM ('user', 'project', 'pledge');
 CREATE TYPE review_status        AS ENUM ('pending', 'confirmed', 'false_positive');
 CREATE TYPE report_status        AS ENUM ('open', 'reviewed', 'closed');
+
+-- Mã dự án ngắn, in trong nội dung/QR thanh toán để đối soát.
+CREATE SEQUENCE project_code_seq START 1;
+CREATE OR REPLACE FUNCTION next_project_code() RETURNS text AS $$
+  SELECT 'DA-' || to_char(now(), 'YYYY') || '-' || lpad(nextval('project_code_seq')::text, 4, '0');
+$$ LANGUAGE sql;
 
 -- ============================================================
 -- 1. users
@@ -64,10 +71,18 @@ CREATE TABLE users (
   avatar_url    TEXT,
   role          user_role NOT NULL DEFAULT 'backer',
   kyc_status    kyc_status NOT NULL DEFAULT 'none',
-  trust_score   NUMERIC(5,2) NOT NULL DEFAULT 60 CHECK (trust_score BETWEEN 0 AND 100),
+  trust_score   NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK (trust_score BETWEEN 0 AND 100),
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   status        user_status NOT NULL DEFAULT 'active',
+  -- Dấu vết IP phục vụ phát hiện nhiều tài khoản trên cùng một địa chỉ.
+  signup_ip     INET,
+  last_login_ip INET,
+  -- Cờ tài khoản đáng nghi; tái phạm sẽ bị khóa.
+  suspicious_flag        BOOLEAN NOT NULL DEFAULT false,
+  suspicious_reason      TEXT,
+  suspicious_count       INTEGER NOT NULL DEFAULT 0 CHECK (suspicious_count >= 0),
+  suspicious_flagged_at  TIMESTAMPTZ,
   -- Xác thực email + đặt lại mật khẩu (token chỉ lưu dạng SHA-256)
   email_verified_at              TIMESTAMPTZ,
   verification_token_hash        CHAR(64),
@@ -98,6 +113,10 @@ CREATE INDEX users_reset_token_idx ON users (reset_token_hash)
   WHERE reset_token_hash IS NOT NULL;
 CREATE INDEX users_kyc_token_idx ON users (kyc_token_hash)
   WHERE kyc_token_hash IS NOT NULL;
+CREATE INDEX users_signup_ip_idx ON users (signup_ip)
+  WHERE signup_ip IS NOT NULL;
+CREATE INDEX users_last_login_ip_idx ON users (last_login_ip)
+  WHERE last_login_ip IS NOT NULL;
 -- Một giấy tờ chỉ được gắn với một tài khoản đang chờ hoặc đã xác thực.
 CREATE UNIQUE INDEX users_kyc_document_uidx
   ON users (kyc_document_type, upper(kyc_document_number))
@@ -119,6 +138,7 @@ CREATE TABLE categories (
 -- ============================================================
 CREATE TABLE projects (
   id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_code     VARCHAR(24) NOT NULL UNIQUE DEFAULT next_project_code(),
   owner_id         UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
   category_id      UUID NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
   title            VARCHAR(200) NOT NULL,
@@ -127,6 +147,13 @@ CREATE TABLE projects (
   cover_emoji      VARCHAR(8) DEFAULT '🌱', -- cột bổ sung cho UI fallback
   goal_amount      NUMERIC(14,0) NOT NULL CHECK (goal_amount > 0),
   current_amount   NUMERIC(14,0) NOT NULL DEFAULT 0 CHECK (current_amount >= 0),
+  committed_amount NUMERIC(14,0) NOT NULL DEFAULT 0 CHECK (committed_amount >= 0),
+  paid_amount      NUMERIC(14,0) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
+  success_threshold_percent NUMERIC(5,2) NOT NULL DEFAULT 150
+    CHECK (success_threshold_percent BETWEEN 100 AND 500),
+  payment_deadline TIMESTAMPTZ,
+  payment_notified_at TIMESTAMPTZ,
+  settled_at       TIMESTAMPTZ,
   start_date       DATE NOT NULL,
   end_date         DATE NOT NULL,
   status           project_status NOT NULL DEFAULT 'draft',
@@ -177,9 +204,19 @@ CREATE TABLE pledges (
   amount      NUMERIC(14,0) NOT NULL CHECK (amount > 0),
   is_anonymous BOOLEAN NOT NULL DEFAULT false,
   status      pledge_status NOT NULL DEFAULT 'pending',
+  -- Cam kết (1) được xác nhận trước khi ghi nhận khoản tài trợ.
+  commitment_accepted_at TIMESTAMPTZ,
+  -- Mốc thanh toán sau khi dự án thành công.
+  payment_due_at TIMESTAMPTZ,
+  reminded_at    TIMESTAMPTZ,
+  paid_at        TIMESTAMPTZ,
+  defaulted_at   TIMESTAMPTZ,
+  ip_address     INET,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Mỗi nhà tài trợ chỉ có một cam kết cho mỗi dự án.
+CREATE UNIQUE INDEX pledges_project_backer_uidx ON pledges (project_id, backer_id);
 
 -- ============================================================
 -- 7. transactions
@@ -378,6 +415,7 @@ CREATE INDEX reports_status_idx         ON reports (status);
 CREATE INDEX fraud_flags_status_idx     ON fraud_flags (review_status);
 CREATE INDEX trust_events_user_idx      ON trust_events (user_id, created_at DESC);
 CREATE INDEX trust_events_reason_idx    ON trust_events (reason);
+CREATE INDEX trust_events_month_idx     ON trust_events (user_id, reason, created_at DESC);
 CREATE INDEX project_collaborators_user_idx ON project_collaborators (user_id);
 CREATE INDEX ai_predictions_project_idx ON ai_predictions (project_id);
 CREATE INDEX ai_model_versions_active_idx ON ai_model_versions (model_key, is_active);
@@ -400,15 +438,29 @@ CREATE TRIGGER rewards_set_updated_at    BEFORE UPDATE ON rewards    FOR EACH RO
 CREATE TRIGGER pledges_set_updated_at    BEFORE UPDATE ON pledges    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ============================================================
---  TRIGGER: đồng bộ tiền đã gọi + số suất reward đã nhận
+--  TRIGGER: đồng bộ tiền cam kết, tiền đã trả + số suất reward đã nhận
 --  Chạy sau mỗi INSERT/UPDATE/DELETE trên pledges.
---  Với quy mô đồ án (vài chục pledge), recompute toàn bộ là đủ nhanh
---  và đảm bảo không bao giờ lệch số.
+--  - committed_amount/current_amount: tổng cam kết (gồm cả cam kết đã hủy
+--    của dự án thất bại để giữ lịch sử).
+--  - paid_amount: tổng cam kết đã thanh toán thành công.
+--  - quantity_claimed: chỉ giữ chỗ cho cam kết còn hiệu lực.
 -- ============================================================
 CREATE OR REPLACE FUNCTION refresh_pledge_aggregates() RETURNS TRIGGER AS $$
 BEGIN
   UPDATE projects p
-     SET current_amount = COALESCE((
+     SET committed_amount = COALESCE((
+           SELECT SUM(pl.amount)
+             FROM pledges pl
+            WHERE pl.project_id = p.id
+              AND pl.status NOT IN ('failed', 'refunded')
+         ), 0),
+         current_amount = COALESCE((
+           SELECT SUM(pl.amount)
+             FROM pledges pl
+            WHERE pl.project_id = p.id
+              AND pl.status NOT IN ('failed', 'refunded')
+         ), 0),
+         paid_amount = COALESCE((
            SELECT SUM(pl.amount)
              FROM pledges pl
             WHERE pl.project_id = p.id
@@ -420,7 +472,7 @@ BEGIN
            SELECT COUNT(*)
              FROM pledges pl
             WHERE pl.reward_id = r.id
-              AND pl.status = 'paid'
+              AND pl.status IN ('committed', 'payment_due', 'paid')
          ), 0);
 
   RETURN NULL;

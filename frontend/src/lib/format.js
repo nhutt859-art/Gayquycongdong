@@ -2,6 +2,7 @@ export const statusVi = {
   draft: 'Bản nháp',
   pending_review: 'Chờ duyệt',
   active: 'Đang gây quỹ',
+  payment_collection: 'Đang nhận tiền',
   successful: 'Thành công',
   awaiting_disbursement: 'Chờ giải ngân',
   disbursed: 'Đã giải ngân',
@@ -12,11 +13,36 @@ export const statusVi = {
 };
 
 export const pledgeStatusVi = {
-  pending: 'Chờ thanh toán',
+  pending: 'Chờ xác nhận',
+  committed: 'Đã cam kết',
+  payment_due: 'Chờ thanh toán',
   paid: 'Đã thanh toán',
+  defaulted: 'Quá hạn thanh toán',
+  canceled: 'Đã hủy',
   refunded: 'Đã hoàn tiền',
   failed: 'Thất bại',
 };
+
+/** Màu badge cho trạng thái cam kết. */
+export function pledgeStatusColor(status) {
+  switch (status) {
+    case 'paid':
+      return 'bg-emerald-100 text-emerald-700';
+    case 'payment_due':
+      return 'bg-amber-100 text-amber-700';
+    case 'committed':
+      return 'bg-indigo-100 text-indigo-700';
+    case 'defaulted':
+      return 'bg-red-100 text-red-700';
+    case 'refunded':
+      return 'bg-blue-100 text-blue-700';
+    case 'canceled':
+    case 'failed':
+      return 'bg-slate-200 text-slate-600';
+    default:
+      return 'bg-slate-100 text-slate-600';
+  }
+}
 
 export const transactionTypeVi = {
   payment: 'Thanh toán',
