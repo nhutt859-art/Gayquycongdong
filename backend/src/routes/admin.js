@@ -328,19 +328,30 @@ router.get(
               p.status as project_status, p.end_date, p.completed_at,
               u.id as owner_id, u.full_name as owner_name, u.email as owner_email,
               a.full_name as processed_by_name,
+              pt.total as payout_total,
               case
                 when t.status = 'pending'
-                 and p.status in (${PAYOUT_READY_STATUS_SQL}) then true
+                 and p.status in (${PAYOUT_READY_STATUS_SQL})
+                 and pt.total <= p.paid_amount then true
                 else false
               end as can_disburse,
               case
                 when t.status <> 'pending' then null
                 when p.status not in (${PAYOUT_READY_STATUS_SQL})
                   then 'Dự án chưa hoàn tất nhận tiền nên chưa thể giải ngân.'
+                when pt.total > p.paid_amount
+                  then 'Tổng giải ngân vượt quá số tiền đã thu của dự án.'
                 else null
               end as block_reason
          from transactions t
          join projects p on p.id = t.project_id
+         join lateral (
+           select coalesce(sum(t2.amount), 0) as total
+             from transactions t2
+            where t2.project_id = p.id
+              and t2.type = 'payout'
+              and t2.status in ('pending', 'success')
+         ) pt on true
          join users u on u.id = p.owner_id
          left join users a on a.id = t.processed_by
         where t.type = 'payout' ${extra}
@@ -353,6 +364,7 @@ router.get(
         amount: Number(r.amount),
         current_amount: Number(r.current_amount),
         paid_amount: Number(r.paid_amount),
+        payout_total: Number(r.payout_total),
       })),
     });
   }),
@@ -363,7 +375,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const payout = await withTransaction(async (client) => {
       const { rows } = await client.query(
-        `select t.*, p.owner_id, p.title, p.status as project_status, p.end_date
+        `select t.*, p.owner_id, p.title, p.status as project_status, p.end_date, p.paid_amount
            from transactions t
            join projects p on p.id = t.project_id
           where t.id = $1 and t.type = 'payout'
@@ -377,6 +389,16 @@ router.post(
       }
       if (!PAYOUT_READY_STATUSES.includes(row.project_status)) {
         throw new ApiError(400, 'Dự án chưa hoàn tất nhận tiền nên chưa thể giải ngân.');
+      }
+
+      const payoutTotals = await client.query(
+        `select coalesce(sum(amount), 0) as total
+           from transactions
+          where project_id = $1 and type = 'payout' and status in ('pending', 'success')`,
+        [row.project_id],
+      );
+      if (Number(payoutTotals.rows[0]?.total || 0) > Number(row.paid_amount || 0)) {
+        throw new ApiError(400, 'Tổng giải ngân vượt quá số tiền đã thu của dự án. Vui lòng kiểm tra lại.');
       }
 
       const updated = await client.query(

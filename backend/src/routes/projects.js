@@ -415,6 +415,7 @@ router.get(
     const payoutTotal = disbursedTotal + pendingPayoutTotal;
     const availableForPayout = Math.max(0, Number(project.paid_amount || 0) - payoutTotal);
     const isPayoutReady = PAYOUT_READY_STATUSES.includes(project.status);
+    const payoutExceedsPaid = payoutTotal > Number(project.paid_amount || 0);
     const dueReached = project.end_date <= today();
 
     let payoutBlockReason = null;
@@ -423,6 +424,8 @@ router.get(
         project.status === 'payment_collection'
           ? 'Dự án đang nhận tiền, chưa thể giải ngân. Vui lòng chờ hết hạn thanh toán 5 ngày.'
           : 'Dự án chưa hoàn thành nên chưa thể giải ngân.';
+    } else if (payoutExceedsPaid) {
+      payoutBlockReason = 'Tổng yêu cầu giải ngân vượt quá số tiền đã thu. Vui lòng kiểm tra lại.';
     } else if (pendingPayoutTotal <= 0 && availableForPayout > 0) {
       payoutBlockReason = 'Dự án chưa có yêu cầu giải ngân nào đang chờ duyệt.';
     } else if (pendingPayoutTotal <= 0 && availableForPayout <= 0) {
@@ -439,7 +442,7 @@ router.get(
       pending_amount: pendingPayoutTotal,
       due_date: project.end_date,
       due_reached: dueReached,
-      can_disburse: isPayoutReady && pendingPayoutTotal > 0,
+      can_disburse: isPayoutReady && pendingPayoutTotal > 0 && !payoutExceedsPaid,
       block_reason: payoutBlockReason,
     };
 
