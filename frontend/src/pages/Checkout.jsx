@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { AIBox, ErrorState, Loading, ProjectCover, Spinner, StatusBadge } from '../components/ui';
+import MoneyInput from '../components/MoneyInput';
 import { daysLeft, formatDate, percent, pledgeStatusVi, vnd } from '../lib/format';
 
 const MIN_AMOUNT = 10000;
@@ -186,17 +187,16 @@ export default function Checkout() {
             <div>
               <label className="text-sm font-semibold">Số tiền cam kết (đ)</label>
               <div className="mt-1 text-xs text-slate-500">Tối thiểu {vnd(minAmount)}</div>
-              <input
-                type="number"
-                min={minAmount}
-                step="10000"
+              <MoneyInput
                 className="input mt-2"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={setAmount}
+                placeholder="200.000"
+                aria-label="Số tiền cam kết"
               />
               <div className="mt-2 flex flex-wrap gap-2">
                 {QUICK_AMOUNTS.filter((m) => m >= minAmount).map((m) => (
-                  <button key={m} className={`btn-ghost text-sm ${amountNumber === m ? '!border-emerald-500 !text-emerald-700' : ''}`} onClick={() => setAmount(m)}>
+                  <button key={m} className={`btn-ghost text-sm ${amountNumber === m ? '!border-emerald-500 !text-emerald-700' : ''}`} onClick={() => setAmount(String(m))}>
                     {vnd(m)}
                   </button>
                 ))}

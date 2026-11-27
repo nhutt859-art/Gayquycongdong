@@ -1,3 +1,5 @@
+import { sanitizeRichText } from './html.js';
+
 export const USER_PUBLIC_COLUMNS = `
   id, full_name, email, phone, avatar_url, role, kyc_status, trust_score, status,
   email_verified_at, created_at
@@ -67,7 +69,7 @@ export function mapProject(row) {
   const paid = Number(row.paid_amount ?? 0);
   const thresholdPercent = Number(row.success_threshold_percent || 150);
   const successTarget = Math.round(goal * thresholdPercent / 100);
-  return {
+  const mapped = {
     ...row,
     goal_amount: goal,
     current_amount: current,
@@ -88,6 +90,12 @@ export function mapProject(row) {
     my_role: row.my_role ?? null,
     can_pledge: row.can_pledge ?? false,
   };
+  // Dữ liệu cũ có thể chứa <oembed> hoặc iframe lỗi; chuẩn hóa lại khi đọc để
+  // trang chi tiết/xem lại luôn phát được video dù chưa lưu lại dự án.
+  if (row.description !== undefined && row.description !== null) {
+    mapped.description = sanitizeRichText(row.description);
+  }
+  return mapped;
 }
 
 export function mapReward(row) {

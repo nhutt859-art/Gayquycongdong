@@ -12,6 +12,7 @@ import {
 } from '../components/ui';
 import { addDaysISO, todayISO, vnd } from '../lib/format';
 import { RichText, RichTextEditor, richTextToPlain } from '../components/RichText';
+import MoneyInput from '../components/MoneyInput';
 
 const EMOJIS = ['🌱', '🌊', '🎒', '💧', '🏮', '📚', '🚑', '🧵', '🌾', '❤️', '🏫', '🐾'];
 
@@ -289,7 +290,13 @@ export default function CreateProject() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="text-sm font-semibold">Mục tiêu gây quỹ (đ) *</label>
-                <input type="number" min="100000" step="100000" className="input mt-1" value={form.goal_amount} onChange={set('goal_amount')} />
+                <MoneyInput
+                  className="input mt-1"
+                  value={form.goal_amount}
+                  onChange={(value) => setForm((f) => ({ ...f, goal_amount: value }))}
+                  placeholder="200.000.000"
+                  aria-label="Mục tiêu gây quỹ"
+                />
                 <div className="mt-1 text-xs text-slate-400">{vnd(form.goal_amount)}</div>
               </div>
               <div>
@@ -342,14 +349,12 @@ export default function CreateProject() {
                       />
                       <div>
                         <label className="text-xs text-slate-500">Mức tối thiểu (đ)</label>
-                        <input
-                          type="number"
-                          min="1000"
-                          step="1000"
+                        <MoneyInput
                           className="input mt-1"
-                          placeholder="100000"
+                          placeholder="100.000"
                           value={reward.min_amount}
-                          onChange={(e) => updateReward(index, 'min_amount', e.target.value)}
+                          onChange={(value) => updateReward(index, 'min_amount', value)}
+                          aria-label={`Mức tối thiểu gói ${index + 1}`}
                         />
                       </div>
                       <div>

@@ -476,7 +476,7 @@ router.get(
         can_pledge: canPledge,
       }),
       rewards: rewards.rows.map(mapReward),
-      updates: updates.rows,
+      updates: updates.rows.map((update) => ({ ...update, content: sanitizeRichText(update.content) })),
       comments: comments.rows,
       collaborators: collaborators.rows,
       follower_count: followers.rows[0].total,

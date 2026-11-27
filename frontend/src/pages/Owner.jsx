@@ -29,6 +29,7 @@ import {
 } from '../lib/format';
 import { parseImageList, readImageFile } from '../lib/images';
 import { RichText, RichTextEditor, richTextToPlain } from '../components/RichText';
+import MoneyInput from '../components/MoneyInput';
 
 // UC06 mời collaborator + UC07 chấp nhận + UC08 sửa/cập nhật + UC12 đóng chiến dịch
 // UC17 payout request + UC20 đăng bản tin
@@ -692,7 +693,12 @@ export function ManageProject() {
                     </div>
                     <div>
                       <label className="text-xs font-semibold">Mục tiêu (đ)</label>
-                      <input type="number" min="100000" className="input mt-1" value={form.goal_amount} onChange={setField('goal_amount')} />
+                      <MoneyInput
+                        className="input mt-1"
+                        value={form.goal_amount}
+                        onChange={(value) => setForm((f) => ({ ...f, goal_amount: value }))}
+                        aria-label="Mục tiêu gây quỹ"
+                      />
                     </div>
                     <div>
                       <label className="text-xs font-semibold">Ngày bắt đầu</label>
@@ -907,7 +913,13 @@ export function ManageProject() {
               <textarea className="input" rows="2" placeholder="Mô tả quà tặng" value={rewardForm.description} onChange={(e) => setRewardForm({ ...rewardForm, description: e.target.value })} />
               <div>
                 <label className="text-xs font-semibold">Mức tối thiểu (đ)</label>
-                <input type="number" min="1000" step="1000" className="input mt-1" value={rewardForm.min_amount} onChange={(e) => setRewardForm({ ...rewardForm, min_amount: e.target.value })} />
+                <MoneyInput
+                  className="input mt-1"
+                  value={rewardForm.min_amount}
+                  onChange={(value) => setRewardForm({ ...rewardForm, min_amount: value })}
+                  placeholder="100.000"
+                  aria-label="Mức tối thiểu gói tri ân"
+                />
               </div>
               <div>
                 <label className="text-xs font-semibold">Số suất</label>
@@ -1124,7 +1136,13 @@ export function ManageProject() {
                 {project.can_request_payout ? (
                   <form className="space-y-3" onSubmit={requestPayout}>
                     <p className="text-xs text-slate-500">Tối đa {vnd(project.available_for_payout)}. Admin sẽ duyệt trước khi chuyển tiền.</p>
-                    <input type="number" min="100000" className="input" value={payoutAmount} onChange={(e) => setPayoutAmount(e.target.value)} />
+                    <MoneyInput
+                      className="input"
+                      value={payoutAmount}
+                      onChange={setPayoutAmount}
+                      placeholder="1.000.000"
+                      aria-label="Số tiền yêu cầu giải ngân"
+                    />
                     <button className="btn-primary w-full text-sm disabled:opacity-60" type="submit" disabled={payoutBusy}>
                       {payoutBusy ? <><Spinner className="mr-1 h-3 w-3" /> Đang gửi…</> : 'Gửi yêu cầu'}
                     </button>

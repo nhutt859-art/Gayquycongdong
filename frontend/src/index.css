@@ -29,22 +29,40 @@ body { @apply bg-slate-50 text-slate-800; font-family: 'Be Vietnam Pro', Inter, 
 .rich-editor .ck.ck-editor__main > .ck-editor__editable p {
   @apply my-1;
 }
+.rich-editor .ck.ck-editor__main > .ck-editor__editable h2 {
+  font-size: 1.6rem;
+  line-height: 1.3;
+  font-weight: 700;
+  @apply my-3 text-slate-900;
+}
+.rich-editor .ck.ck-editor__main > .ck-editor__editable h3 {
+  font-size: 1.2rem;
+  line-height: 1.4;
+  font-weight: 600;
+  @apply my-2 text-slate-800;
+}
+.rich-editor .ck.ck-editor__main > .ck-editor__editable .text-tiny { font-size: 0.7em; }
+.rich-editor .ck.ck-editor__main > .ck-editor__editable .text-small { font-size: 0.85em; }
+.rich-editor .ck.ck-editor__main > .ck-editor__editable .text-big { font-size: 1.4em; }
+.rich-editor .ck.ck-editor__main > .ck-editor__editable .text-huge { font-size: 1.8em; }
 
 /* ---------- Nội dung rich text đã lọc ---------- */
 .rich-text { @apply text-sm leading-relaxed text-slate-700; }
 .rich-text > * + * { @apply mt-2; }
 .rich-text p { @apply my-1; }
-.rich-text h2 { @apply mt-4 text-lg font-bold text-slate-800; }
-.rich-text h3, .rich-text h4 { @apply mt-3 text-base font-bold text-slate-800; }
+.rich-text h2 { @apply mb-2 mt-6 text-2xl font-bold leading-snug text-slate-900; }
+.rich-text h3 { @apply mb-1.5 mt-4 text-lg font-semibold leading-snug text-slate-800; }
+.rich-text h4 { @apply mb-1 mt-3 text-base font-semibold text-slate-800; }
 .rich-text strong, .rich-text b { @apply font-semibold text-slate-900; }
 .rich-text ul { @apply my-2 list-disc space-y-1 pl-5; }
 .rich-text ol { @apply my-2 list-decimal space-y-1 pl-5; }
 .rich-text blockquote { @apply my-2 border-l-4 border-emerald-200 bg-emerald-50/50 py-1 pl-3 italic text-slate-600; }
 .rich-text a { @apply text-emerald-700 underline; }
 .rich-text img { @apply my-2 h-auto max-w-full rounded-xl border border-slate-200; }
-.rich-text figure { @apply my-2; }
-.rich-text figure.media, .rich-text iframe { @apply my-2 w-full; }
-.rich-text iframe { @apply aspect-video rounded-xl border border-slate-200; }
+.rich-text figure { @apply my-3; }
+.rich-text figure.media, .rich-text > iframe { @apply my-3 w-full; }
+.rich-text iframe { @apply aspect-video w-full rounded-xl border border-slate-200; }
+.rich-text figcaption { @apply mt-1 text-center text-xs text-slate-500; }
 .rich-text hr { @apply my-4 border-slate-200; }
 .rich-text pre { @apply overflow-x-auto rounded-xl bg-slate-900 p-3 text-xs text-slate-100; }
 .rich-text code { @apply rounded bg-slate-100 px-1 py-0.5 text-xs; }
