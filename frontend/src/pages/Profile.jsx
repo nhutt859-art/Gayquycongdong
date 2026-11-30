@@ -735,30 +735,16 @@ export default function Profile() {
                     </div>
 
                     {p.status === 'payment_due' && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          {p.qr_url && (
-                            <img
-                              src={p.qr_url}
-                              alt="Mã QR thanh toán cam kết"
-                              className="h-24 w-24 rounded-lg border border-amber-200 bg-white p-1"
-                              loading="lazy"
-                            />
-                          )}
-                          <div className="min-w-0 flex-1 text-xs text-amber-800">
-                            <b>Dự án đã thành công — cam kết của bạn đến hạn thanh toán.</b>
-                            <div className="mt-1">
-                              Hạn thanh toán <b>{formatDate(p.payment_due_at || p.payment_deadline)}</b>. Hệ thống nhắc
-                              sau 2 ngày; quá hạn bạn bị trừ 10 điểm tín nhiệm.
-                            </div>
-                            {p.reminded_at && <div className="mt-0.5">Đã nhắc thanh toán {formatDate(p.reminded_at)}.</div>}
-                            {p.payment_url && (
-                              <a href={p.payment_url} className="btn-primary mt-2 inline-block text-xs">
-                                Thanh toán qua VNPay
-                              </a>
-                            )}
-                          </div>
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                        <b>Dự án đã thành công — cam kết của bạn đến hạn thanh toán.</b>
+                        <div className="mt-1">
+                          Hạn thanh toán <b>{formatDate(p.payment_due_at || p.payment_deadline)}</b>. Hệ thống nhắc sau 2
+                          ngày; quá hạn bạn bị trừ 10 điểm tín nhiệm.
                         </div>
+                        {p.reminded_at && <div className="mt-0.5">Đã nhắc thanh toán {formatDate(p.reminded_at)}.</div>}
+                        <Link to={`/du-an-cua-toi?payment=${p.id}`} className="btn-primary mt-2 inline-block text-xs">
+                          Thanh toán trong Dự án của tôi
+                        </Link>
                       </div>
                     )}
 

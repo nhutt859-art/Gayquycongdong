@@ -902,22 +902,70 @@ async function main() {
       !!dueC.data?.payment?.deadline &&
       dueC.data?.my_pledge?.status === 'payment_due' &&
       !!dueC.data?.my_pledge?.payment_due_at &&
-      !!dueC.data?.my_pledge?.payment_url &&
-      !!dueC.data?.my_pledge?.qr_url &&
       dueC.data?.can_pledge === false,
     JSON.stringify({ payment: dueC.data?.payment, my_pledge: dueC.data?.my_pledge }),
   );
+
+  const pledgeLinkC = await request('GET', `/payments/pledge/${pledgeCId}`, { token: backer.token });
   check(
-    'QR thanh toán trả về ảnh PNG',
-    dueC.data?.my_pledge?.qr_url
-      ? await fetch(dueC.data.my_pledge.qr_url).then(
-          (res) => res.status === 200 && String(res.headers.get('content-type')).includes('image/png'),
-        )
-      : false,
-    dueC.data?.my_pledge?.qr_url || 'thiếu qr_url',
+    'Liên kết thanh toán tương thích vẫn được tạo khi đến hạn',
+    pledgeLinkC.status === 200 && !!pledgeLinkC.data?.pledge?.payment_url,
+    JSON.stringify(pledgeLinkC.data?.pledge),
   );
 
-  const payC = await completeMockPayment(dueC.data?.my_pledge?.payment_url);
+  const sessionC = await request('POST', `/payments/pledge/${pledgeCId}/session`, {
+    token: backer.token,
+    body: {},
+  });
+  check(
+    'Mở phiên thanh toán mô phỏng trong web',
+    sessionC.status === 200 &&
+      sessionC.data?.mode === 'mock' &&
+      !!sessionC.data?.transaction?.gateway_ref,
+    JSON.stringify(sessionC.data),
+  );
+
+  const otpSendC = await request('POST', `/payments/pledge/${pledgeCId}/otp/send`, {
+    token: backer.token,
+    body: {
+      sponsor: {
+        full_name: backer.user?.full_name || 'Nhà tài trợ kiểm thử',
+        phone: backer.user?.phone || '0912345678',
+        email: backer.user?.email || backer.email,
+      },
+      bank: {
+        bank_code: 'NCB',
+        card_number: '9704000000001234',
+        cardholder_name: 'NGUYEN VAN A',
+        issue_date: '12/25',
+      },
+    },
+  });
+  check(
+    'Gửi OTP về email nhà tài trợ',
+    otpSendC.status === 200 &&
+      otpSendC.data?.sent === true &&
+      /^\d{6}$/.test(String(otpSendC.data?.dev_otp || '')),
+    JSON.stringify(otpSendC.data),
+  );
+
+  let payC = { ok: false, reason: 'chưa thanh toán' };
+  if (otpSendC.data?.dev_otp) {
+    const verifyC = await request('POST', `/payments/pledge/${pledgeCId}/otp/verify`, {
+      token: backer.token,
+      body: { otp: otpSendC.data.dev_otp },
+    });
+    payC = {
+      ok:
+        verifyC.status === 200 &&
+        verifyC.data?.status === 'success' &&
+        Number(verifyC.data?.payment?.total) === 150000 &&
+        verifyC.data?.investor?.email === (backer.user?.email || backer.email),
+      reason: JSON.stringify(verifyC.data),
+    };
+  } else {
+    payC = await completeMockPayment(pledgeLinkC.data?.pledge?.payment_url);
+  }
   check('Thanh toán VNPay sau khi dự án thành công', payC.ok, payC.reason);
 
   const paidC = await request('GET', `/projects/${projectC}`, { token: newToken });

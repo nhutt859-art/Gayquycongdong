@@ -40,6 +40,36 @@ export function mediaEmbedSrc(rawUrl) {
   return null;
 }
 
+/** URL xem trực tiếp để dự phòng khi iframe bị trình duyệt chặn. */
+export function mediaWatchUrl(embedSrc) {
+  let url;
+  try {
+    url = new URL(String(embedSrc || ''));
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^www\./i, '').toLowerCase();
+  if (host === 'youtube.com') {
+    const id = url.pathname.match(/^\/embed\/([\w-]+)/)?.[1];
+    return id ? `https://www.youtube.com/watch?v=${id}` : null;
+  }
+  if (host === 'player.vimeo.com') {
+    const id = url.pathname.match(/\/video\/(\d+)/)?.[1];
+    return id ? `https://vimeo.com/${id}` : null;
+  }
+  if (host === 'dailymotion.com') {
+    return embedSrc;
+  }
+  return null;
+}
+
+function fallbackLabel(embedSrc) {
+  const host = String(embedSrc || '').toLowerCase();
+  if (host.includes('youtube')) return 'Mở video trên YouTube ↗';
+  if (host.includes('vimeo')) return 'Mở video trên Vimeo ↗';
+  return 'Mở video gốc ↗';
+}
+
 /** Lấy URL nhúng hợp lệ đầu tiên trong một chuỗi có thể chứa nhiều URL. */
 export function firstMediaEmbedSrc(rawSrc) {
   const candidates = String(rawSrc || '')
@@ -93,6 +123,20 @@ export function normalizeRichTextMedia(html) {
     if (!node.getAttribute('title')) node.setAttribute('title', 'Video');
     if (!node.hasAttribute('allowfullscreen')) node.setAttribute('allowfullscreen', 'true');
     if (!node.getAttribute('loading')) node.setAttribute('loading', 'lazy');
+
+    const watchUrl = mediaWatchUrl(src);
+    const next = node.nextElementSibling;
+    if (watchUrl && !(next && next.classList.contains('rich-video-fallback'))) {
+      const fallback = doc.createElement('span');
+      fallback.className = 'rich-video-fallback';
+      const link = doc.createElement('a');
+      link.href = watchUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = fallbackLabel(src);
+      fallback.appendChild(link);
+      node.insertAdjacentElement('afterend', fallback);
+    }
   }
 
   return doc.body.innerHTML;

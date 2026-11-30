@@ -187,6 +187,9 @@ export default function PaymentResult() {
         {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
 
         <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <Link to="/du-an-cua-toi" className="btn-primary text-sm">
+            Dự án của tôi
+          </Link>
           {projectId && (
             <Link to={`/du-an/${projectId}`} className="btn-ghost text-sm">
               Về trang dự án
@@ -209,7 +212,7 @@ export default function PaymentResult() {
         </AIBox>
       ) : (
         <AIBox variant="warn" title="Bạn chưa bị trừ tiền">
-          Không có khoản tài trợ nào được ghi nhận. Bạn có thể quay lại dự án và thực hiện thanh toán lại.
+          Không có khoản tài trợ nào được ghi nhận. Bạn có thể vào mục “Dự án của tôi” và bấm “Thanh toán” để thử lại.
         </AIBox>
       )}
     </div>

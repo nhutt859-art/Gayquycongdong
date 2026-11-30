@@ -1,9 +1,13 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
+import { z } from 'zod';
 import { query } from '../db.js';
 import { ApiError, asyncHandler } from '../lib/errors.js';
 import { clientIp } from '../lib/ip.js';
+import { canonicalVietnamesePhone } from '../lib/phone.js';
+import { parse } from '../lib/validate.js';
 import { requireAuth } from '../middleware/auth.js';
+import { rateLimit } from '../middleware/rate-limit.js';
 import {
   isVnpayConfigured,
   isVnpayMock,
@@ -13,15 +17,49 @@ import {
 } from '../services/vnpay.js';
 import {
   amountInVnpayUnits,
+  cancelPledgePayment,
   createPledgePayment,
   failVnpayPayment,
   finalizeVnpayPayment,
+  sendPaymentOtp,
+  verifyPaymentOtp,
+  vnpayOrderInfo,
 } from '../services/pledge-payments.js';
 import { paymentLink, paymentQrUrl, verifyPaymentToken } from '../services/payment-links.js';
 
 const router = Router();
 
 const RESULT_PATH = '/thanh-toan/ket-qua';
+
+const sponsorSchema = z.object({
+  full_name: z.string().trim().min(2, 'Vui lòng nhập họ tên nhà tài trợ.').max(120),
+  phone: z.string().trim().min(8, 'Vui lòng nhập số điện thoại.').max(30),
+  email: z.string().trim().email('Email không hợp lệ.').max(160),
+});
+
+const bankSchema = z.object({
+  bank_code: z.enum(['VIETCOMBANK', 'SACOMBANK', 'ACB', 'NCB'], {
+    message: 'Vui lòng chọn ngân hàng.',
+  }),
+  card_number: z
+    .string()
+    .trim()
+    .regex(/^\d{12,19}$/, 'Số thẻ phải gồm 12–19 chữ số.'),
+  cardholder_name: z.string().trim().min(2, 'Vui lòng nhập tên chủ thẻ.').max(120),
+  issue_date: z
+    .string()
+    .trim()
+    .regex(/^(0[1-9]|1[0-2])\/\d{2}$/, 'Ngày phát hành theo định dạng MM/YY.'),
+});
+
+const otpSendSchema = z.object({
+  sponsor: sponsorSchema,
+  bank: bankSchema,
+});
+
+const otpVerifySchema = z.object({
+  otp: z.string().trim().regex(/^\d{6}$/, 'Mã OTP gồm 6 chữ số.'),
+});
 
 function appUrl() {
   return String(process.env.APP_URL || 'https://dacntt-web.vercel.app').replace(/\/+$/, '');
@@ -105,7 +143,7 @@ router.get('/config', (_req, res) => {
 
 // ============================================================
 // GET /api/payments/pay/:pledgeId?token=... — mở cổng thanh toán
-// Liên kết trong email/QR có token ký, không cần đăng nhập.
+// Giữ lại để tương thích email/QR cũ; luồng mới thanh toán trong “Dự án của tôi”.
 // ============================================================
 router.get('/pay/:pledgeId', async (req, res) => {
   const token = verifyPaymentToken(req.query.token);
@@ -114,7 +152,7 @@ router.get('/pay/:pledgeId', async (req, res) => {
       res,
       400,
       'Liên kết thanh toán không hợp lệ',
-      'Liên kết đã hết hạn hoặc không đúng. Vui lòng mở lại email cam kết hoặc đăng nhập để thanh toán.',
+      'Liên kết đã hết hạn hoặc không đúng. Vui lòng đăng nhập và vào mục “Dự án của tôi” để thanh toán.',
     );
   }
 
@@ -174,9 +212,11 @@ router.get(
     const { rows } = await query(
       `select pl.id, pl.amount, pl.status, pl.payment_due_at, pl.backer_id,
               p.id as project_id, p.title as project_title, p.project_code,
-              p.status as project_status, p.payment_deadline
+              p.status as project_status, p.payment_deadline,
+              u.full_name as backer_name, u.phone as backer_phone, u.email as backer_email
          from pledges pl
          join projects p on p.id = pl.project_id
+         join users u on u.id = pl.backer_id
         where pl.id = $1`,
       [req.params.pledgeId],
     );
@@ -193,9 +233,142 @@ router.get(
         ...pledge,
         amount: Number(pledge.amount),
         payment_url: payable ? paymentLink(pledge.id) : null,
-        qr_url: payable ? paymentQrUrl(pledge.id) : null,
+        order_info: payable ? vnpayOrderInfo(pledge) : null,
+      },
+      sponsor: {
+        full_name: pledge.backer_name || '',
+        phone: pledge.backer_phone || '',
+        email: pledge.backer_email || '',
       },
     });
+  }),
+);
+
+function pledgeSummary(pledge) {
+  return {
+    id: pledge.id,
+    amount: Number(pledge.amount),
+    status: pledge.status,
+    payment_due_at: pledge.payment_due_at,
+    project_id: pledge.project_id,
+    project_title: pledge.project_title,
+    project_code: pledge.project_code,
+    backer_id: pledge.backer_id,
+  };
+}
+
+// ============================================================
+// POST /api/payments/pledge/:pledgeId/session — mở phiên thanh toán
+// Trả mode=mock để frontend chạy luồng nhập thẻ + OTP ngay trong web.
+// Nếu đã cấu hình VNPay thật, trả payment_url để chuyển sang cổng VNPay.
+// ============================================================
+router.post(
+  '/pledge/:pledgeId/session',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const result = await createPledgePayment(req.params.pledgeId, {
+      actor: req.user,
+      ipAddr: clientIp(req),
+      baseUrl: requestBaseUrl(req),
+    });
+
+    if (result.alreadyPaid) {
+      return res.json({
+        mode: 'paid',
+        already_paid: true,
+        pledge: pledgeSummary(result.pledge),
+        project: result.project,
+        sponsor: result.sponsor,
+      });
+    }
+
+    return res.json({
+      mode: result.paymentMode,
+      configured: isVnpayConfigured(),
+      pledge: pledgeSummary(result.pledge),
+      project: result.project,
+      sponsor: result.sponsor,
+      transaction: {
+        id: result.transaction.id,
+        gateway_ref: result.transaction.gateway_ref,
+        amount: Number(result.transaction.amount),
+        created_at: result.transaction.created_at,
+      },
+      order_info: vnpayOrderInfo(result.pledge),
+      payment_url: result.paymentMode === 'vnpay' ? result.paymentUrl : null,
+    });
+  }),
+);
+
+// ============================================================
+// POST /api/payments/pledge/:pledgeId/otp/send — gửi OTP về email nhà tài trợ
+// ============================================================
+router.post(
+  '/pledge/:pledgeId/otp/send',
+  requireAuth,
+  rateLimit({
+    name: 'payment-otp-send',
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    key: (req) => `${req.user?.id}:${req.params.pledgeId}`,
+  }),
+  asyncHandler(async (req, res) => {
+    const body = parse(otpSendSchema, req.body);
+    const phone = canonicalVietnamesePhone(body.sponsor.phone);
+    if (!phone) {
+      throw new ApiError(400, 'Số điện thoại không hợp lệ. Dùng số di động Việt Nam 10 số hoặc số cố định 11 số.', {
+        field: 'phone',
+      });
+    }
+
+    const result = await sendPaymentOtp(req.params.pledgeId, {
+      actor: req.user,
+      sponsor: {
+        full_name: body.sponsor.full_name,
+        phone,
+        email: body.sponsor.email.toLowerCase(),
+      },
+      bank: body.bank,
+    });
+
+    return res.json(result);
+  }),
+);
+
+// ============================================================
+// POST /api/payments/pledge/:pledgeId/otp/verify — xác thực OTP & hoàn tất
+// ============================================================
+router.post(
+  '/pledge/:pledgeId/otp/verify',
+  requireAuth,
+  rateLimit({
+    name: 'payment-otp-verify',
+    windowMs: 10 * 60 * 1000,
+    max: 30,
+    key: (req) => `${req.user?.id}:${req.params.pledgeId}`,
+  }),
+  asyncHandler(async (req, res) => {
+    const body = parse(otpVerifySchema, req.body);
+    const result = await verifyPaymentOtp(req.params.pledgeId, {
+      actor: req.user,
+      otp: body.otp,
+    });
+    return res.json(result);
+  }),
+);
+
+// ============================================================
+// POST /api/payments/pledge/:pledgeId/cancel — huỷ phiên đang chờ
+// ============================================================
+router.post(
+  '/pledge/:pledgeId/cancel',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const result = await cancelPledgePayment(req.params.pledgeId, {
+      actor: req.user,
+      reason: String(req.body?.reason || 'user_canceled').slice(0, 120),
+    });
+    return res.json(result);
   }),
 );
 

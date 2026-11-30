@@ -291,6 +291,7 @@ Tất cả dưới tiền tố `/api`. Route cần đăng nhập dùng header `A
 | Giải ngân | `POST /projects/:id/payouts` |
 | Cá nhân | `GET/PATCH /me`, `POST /me/kyc`, `POST /me/kyc/resend`, `PUT /me/interests`, `GET /me/projects`, `GET /me/pledges`, `GET /me/transactions`, `GET /me/notifications`, `GET /me/recommendations` |
 | Lời mời | `POST /me/invitations/:projectId/accept`, `.../decline` |
+| Thanh toán | `GET /payments/config`, `GET /payments/pledge/:id`, `POST /payments/pledge/:id/session`, `POST /payments/pledge/:id/otp/send`, `POST /payments/pledge/:id/otp/verify`, `POST /payments/pledge/:id/cancel`, `GET /payments/vnpay/return`, `GET /payments/vnpay/ipn` |
 | Admin | `GET /admin/stats`, duyệt/từ chối/hoàn tiền dự án, duyệt/từ chối giải ngân, cảnh báo gian lận, báo cáo, người dùng, `GET /admin/users/:id/kyc`, CRUD danh mục |
 
 Khi chủ dự án bị khóa, backend chuyển các dự án `draft`/`pending_review`/`active` sang `suspended`, thông báo cho cộng tác viên/nhà tài trợ/người theo dõi và chặn mọi thao tác quản lý của người không phải admin. Mở khóa sẽ khôi phục trạng thái trước đó từ `projects.suspended_from_status`.
@@ -307,7 +308,43 @@ Mật khẩu chung: **`12345678`**
 
 Bộ dữ liệu `db:seed:realistic -- --apply` tạo 200 dự án với đủ trạng thái (thành công, thất bại, đang gây quỹ, chờ duyệt, đã dừng), 523 gói tri ân, 6.629 pledge và 7.178 giao dịch. Ngày tháng được tính ngược từ thời điểm chạy để lịch sử luôn nhất quán. Tài khoản admin thật đang dùng trên production được giữ nguyên, không nằm trong danh sách mật khẩu chung.
 
-## 8. Xử lý sự cố
+## 8. VNPay sandbox
+
+Web dùng VNPay để thanh toán cam kết sau khi dự án thành công. Khi chưa điền
+`VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET`, backend tự chạy chế độ mô phỏng
+(`mode: "mock"`), không phát sinh giao dịch thật.
+
+Cấu hình trong `backend/.env` và Render Environment:
+
+```env
+VNPAY_TMN_CODE=
+VNPAY_HASH_SECRET=
+VNPAY_URL=https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+VNPAY_RETURN_URL=https://dacntt-web.vercel.app/api/payments/vnpay/return
+VNPAY_PAYMENT_TTL_MINUTES=15
+VNPAY_MOCK=false
+```
+
+- `VNPAY_MOCK=false`: dùng VNPay thật khi đã có `TMN_CODE` + `HASH_SECRET`; nếu thiếu, hệ thống tự chuyển sang mô phỏng.
+- `VNPAY_MOCK=true`: luôn mô phỏng, kể cả khi đã có thông tin merchant.
+
+Đăng ký merchant test tại https://sandbox.vnpayment.vn/devreg và khai báo:
+
+| Loại | URL |
+|---|---|
+| Return URL | `https://dacntt-web.vercel.app/api/payments/vnpay/return` |
+| IPN URL | `https://dacntt-web.vercel.app/api/payments/vnpay/ipn` |
+
+Vercel đang rewrite `/api/*` sang Render nên hai URL trên là URL công khai dùng được cho VNPay. Sau khi điền biến môi trường, kiểm tra:
+
+```powershell
+Invoke-RestMethod https://dacntt-web.vercel.app/api/payments/config
+# {"mode":"vnpay","configured":true,"provider":"VNPay"}
+```
+
+Không commit `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET` vào repository.
+
+## 9. Xử lý sự cố
 
 | Lỗi | Cách xử lý |
 |---|---|
@@ -321,9 +358,9 @@ Bộ dữ liệu `db:seed:realistic -- --apply` tạo 200 dự án với đủ t
 | API báo thiếu `JWT_SECRET` | Điền chuỗi ≥ 20 ký tự vào `.env` |
 | Frontend gọi API lỗi CORS | Thêm origin thực tế vào `CORS_ORIGIN`, ví dụ `http://127.0.0.1:5173` |
 
-## 9. Lưu ý phạm vi đồ án
+## 10. Lưu ý phạm vi đồ án
 
-- Thanh toán được ghi nhận qua luồng nội bộ của hệ thống (không kết nối cổng thanh toán bên ngoài); mỗi giao dịch đều được chấm điểm rủi ro và lưu bằng chứng để quản trị viên xác minh.
+- Thanh toán cam kết dùng VNPay sandbox khi đã cấu hình merchant; nếu chưa có thông tin merchant, hệ thống chạy mô phỏng trong web. Mỗi giao dịch đều được chấm điểm rủi ro và lưu bằng chứng để quản trị viên xác minh.
 - KYC lưu ảnh CCCD/hộ chiếu do người dùng tải lên cùng thông tin nhập tay; chặn trùng số giấy tờ giữa các tài khoản và xác thực qua email liên hệ. Chỉ tài khoản có `kyc_status = verified` mới được tạo dự án, tài trợ dự án và chấp nhận lời mời cộng tác.
 - Dữ liệu lịch sử là dữ liệu tổng hợp có kiểm soát, không phải người dùng thật. Mô hình logistic regression học trên dữ liệu này (AUC 0.716, kiểm định chéo 5 fold) chỉ dùng để minh hoạ quy trình ra quyết định.
 - Mô hình gian lận dựa trên bằng chứng độc lập và ngưỡng cảnh báo 60%; admin vẫn phải xác minh từng trường hợp, hệ thống không tự kết luận.

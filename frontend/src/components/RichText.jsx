@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { CKEditor } from '@ckeditor/ckeditor5-react';
 import {
   Autoformat,
@@ -20,13 +20,62 @@ import {
   List,
   MediaEmbed,
   Paragraph,
+  Plugin,
   RemoveFormat,
   Strikethrough,
   Underline,
 } from 'ckeditor5';
 import 'ckeditor5/ckeditor5.css';
 import viTranslations from 'ckeditor5/translations/vi.js';
-import { normalizeRichTextMedia } from '../lib/media';
+import { mediaEmbedSrc, normalizeRichTextMedia } from '../lib/media';
+
+/**
+ * Khi con trỏ đang đứng trong một đoạn văn/tiêu đề mà người dùng chọn cỡ chữ,
+ * áp dụng cho cả khối thay vì chỉ đổi thuộc tính cho ký tự gõ tiếp theo. Nhờ vậy
+ * thao tác “Cỡ chữ” luôn nhìn thấy kết quả ngay.
+ */
+class BlockFontSize extends Plugin {
+  static get pluginName() {
+    return 'BlockFontSize';
+  }
+
+  static get requires() {
+    return [FontSize];
+  }
+
+  init() {
+    const editor = this.editor;
+    const command = editor.commands.get('fontSize');
+    if (!command) return;
+
+    const originalExecute = command.execute.bind(command);
+    const blockNames = new Set(['paragraph', 'heading2', 'heading3', 'heading4', 'blockQuote', 'listItem']);
+
+    command.execute = (options) => {
+      const selection = editor.model.document.selection;
+      const collapsed = selection.isCollapsed;
+      const originalPosition = collapsed ? selection.getFirstPosition() : null;
+
+      if (collapsed) {
+        let node = selection.getFirstPosition()?.parent;
+        while (node && !(node.is('element') && blockNames.has(node.name))) node = node.parent;
+        if (node) {
+          editor.model.change((writer) => writer.setSelection(node, 'in'));
+        }
+      }
+
+      try {
+        return originalExecute(options);
+      } finally {
+        // Trả con trỏ về chỗ cũ sau khi đổi cỡ chữ cả khối, tránh việc gõ
+        // tiếp lại thay thế toàn bộ đoạn văn đang được bôi chọn.
+        if (originalPosition) {
+          editor.model.change((writer) => writer.setSelection(originalPosition));
+        }
+      }
+    };
+  }
+}
 
 /**
  * Bộ công cụ soạn thảo dùng chung cho mô tả dự án và bản tin.
@@ -35,6 +84,7 @@ import { normalizeRichTextMedia } from '../lib/media';
  */
 const EDITOR_PLUGINS = [
   Autoformat,
+  BlockFontSize,
   BlockQuote,
   Bold,
   Essentials,
@@ -62,20 +112,24 @@ const EDITOR_CONFIG = {
   plugins: EDITOR_PLUGINS,
   language: 'vi',
   translations: [viTranslations],
-  toolbar: [
-    'undo', 'redo', '|',
-    'heading', '|',
-    'fontFamily', 'fontSize', '|',
-    'bold', 'italic', 'underline', 'strikethrough', '|',
-    'bulletedList', 'numberedList', '|',
-    'link', 'insertImage', 'mediaEmbed', 'blockQuote', '|',
-    'removeFormat',
-  ],
+  toolbar: {
+    items: [
+      'undo', 'redo', '|',
+      'heading', '|',
+      'fontFamily', 'fontSize', '|',
+      'bold', 'italic', 'underline', 'strikethrough', '|',
+      'bulletedList', 'numberedList', '|',
+      'link', 'mediaEmbed', 'insertImage', '|',
+      'blockQuote', 'removeFormat',
+    ],
+    // Giữ toàn bộ nút trên thanh công cụ, không ẩn video vào mục “Xem thêm”.
+    shouldNotGroupWhenFull: true,
+  },
   heading: {
     options: [
       { model: 'paragraph', title: 'Đoạn văn', class: 'ck-heading_paragraph' },
-      { model: 'heading2', view: 'h2', title: 'Tiêu đề lớn', class: 'ck-heading_heading2' },
-      { model: 'heading3', view: 'h3', title: 'Tiêu đề nhỏ', class: 'ck-heading_heading3' },
+      { model: 'heading2', view: 'h2', title: 'Tiêu đề lớn (32px)', class: 'ck-heading_heading2' },
+      { model: 'heading3', view: 'h3', title: 'Tiêu đề nhỏ (20px)', class: 'ck-heading_heading3' },
     ],
   },
   fontFamily: {
@@ -109,8 +163,39 @@ const EDITOR_CONFIG = {
   },
 };
 
-export function RichTextEditor({ value = '', onChange, disabled = false, minHeight = 220 }) {
-  const config = useMemo(() => EDITOR_CONFIG, []);
+export function RichTextEditor({ value = '', onChange, disabled = false, minHeight = 220, placeholder = '' }) {
+  const config = useMemo(() => ({ ...EDITOR_CONFIG, placeholder }), [placeholder]);
+  const editorRef = useRef(null);
+  const [videoUrl, setVideoUrl] = useState('');
+  const [videoError, setVideoError] = useState('');
+
+  const insertVideo = () => {
+    const url = videoUrl.trim();
+    if (!url) {
+      setVideoError('Dán liên kết video YouTube, Vimeo hoặc Dailymotion.');
+      return;
+    }
+    if (!mediaEmbedSrc(url)) {
+      setVideoError('Liên kết chưa hợp lệ. Chỉ hỗ trợ YouTube, Vimeo hoặc Dailymotion.');
+      return;
+    }
+    const editor = editorRef.current;
+    if (!editor) {
+      setVideoError('Trình soạn thảo chưa sẵn sàng, vui lòng thử lại.');
+      return;
+    }
+    try {
+      const root = editor.model.document.getRoot();
+      editor.model.change((writer) => writer.setSelection(writer.createPositionAt(root, 'end')));
+      editor.editing.view.focus();
+      editor.execute('mediaEmbed', url);
+      setVideoUrl('');
+      setVideoError('');
+    } catch {
+      setVideoError('Không chèn được video. Kiểm tra lại liên kết rồi thử lại.');
+    }
+  };
+
   return (
     <div className="rich-editor" style={{ '--rich-editor-min-height': `${minHeight}px` }}>
       <CKEditor
@@ -118,13 +203,45 @@ export function RichTextEditor({ value = '', onChange, disabled = false, minHeig
         config={config}
         data={value || ''}
         disabled={disabled}
+        onReady={(editor) => {
+          editorRef.current = editor;
+        }}
         onChange={(_event, editor) => {
           const html = editor.getData();
           if (html !== value) onChange?.(html);
         }}
       />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          className="input min-w-0 flex-1 text-xs"
+          value={videoUrl}
+          onChange={(event) => {
+            setVideoUrl(event.target.value);
+            if (videoError) setVideoError('');
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              insertVideo();
+            }
+          }}
+          placeholder="Dán link video YouTube/Vimeo để chèn vào bài đăng…"
+          disabled={disabled}
+          aria-label="Liên kết video cần chèn"
+        />
+        <button
+          type="button"
+          className="btn-ghost text-xs disabled:opacity-60"
+          onClick={insertVideo}
+          disabled={disabled || !videoUrl.trim()}
+        >
+          Chèn video
+        </button>
+      </div>
+      {videoError && <p className="mt-1 text-[11px] text-red-600">{videoError}</p>}
       <p className="mt-1 text-[11px] text-slate-400">
-        Hỗ trợ đổi phông chữ, cỡ chữ, in đậm, in nghiêng, danh sách, liên kết; chèn ảnh và video bằng URL (YouTube/Vimeo).
+        Đặt con trỏ trong đoạn văn rồi chọn “Cỡ chữ” để đổi cỡ chữ cho cả đoạn. Tiêu đề lớn 32px, tiêu đề nhỏ 20px.
+        Chèn video bằng ô phía trên hoặc biểu tượng media trên thanh công cụ.
       </p>
     </div>
   );

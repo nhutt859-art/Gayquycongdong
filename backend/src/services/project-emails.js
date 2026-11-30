@@ -1,8 +1,14 @@
 import { sendMail } from './mailer.js';
-import { emailLayout, escapeHtml } from './email.js';
-import { paymentLink, paymentQrUrl, signPaymentToken } from './payment-links.js';
+import { appUrl, emailLayout, escapeHtml } from './email.js';
 
 const money = (value) => `${Number(value || 0).toLocaleString('vi-VN')}đ`;
+
+/** Trang thanh toán tập trung: người dùng đăng nhập rồi mở đúng cam kết. */
+function myProjectsUrl(pledgeId) {
+  const url = new URL(`${appUrl()}/du-an-cua-toi`);
+  if (pledgeId) url.searchParams.set('payment', pledgeId);
+  return url.toString();
+}
 
 function dateTime(value) {
   if (!value) return '';
@@ -35,17 +41,15 @@ async function safeSend(message) {
 
 /**
  * Email cam kết (2): dự án đã thành công, nhà tài trợ thanh toán trong 5 ngày.
- * Kèm ảnh QR trỏ tới trang thanh toán có token ký và nút mở cổng VNPay.
+ * Không gửi QR; email dẫn về mục “Dự án của tôi” để chọn VNPay.
  */
 export async function sendPaymentRequestEmail({ project, pledge, backer }) {
-  const token = signPaymentToken(pledge.id);
-  const payUrl = paymentLink(pledge.id, { token });
-  const qrUrl = paymentQrUrl(pledge.id, { token });
   const deadline = pledge.payment_due_at || project.payment_deadline;
   const amount = money(pledge.amount);
   const title = escapeHtml(project.title);
   const code = escapeHtml(project.project_code || '');
   const deadlineText = escapeHtml(dateTime(deadline));
+  const payUrl = myProjectsUrl(pledge.id);
 
   const text = [
     `Xin chào ${backer.full_name},`,
@@ -54,7 +58,7 @@ export async function sendPaymentRequestEmail({ project, pledge, backer }) {
     `Cam kết tài trợ của bạn: ${amount}.`,
     `Hạn thanh toán: ${dateTime(deadline)}.`,
     '',
-    'Mở liên kết sau để thanh toán qua VNPay:',
+    'Vào mục “Dự án của tôi” để thanh toán qua VNPay:',
     payUrl,
     '',
     'Lưu ý: quá hạn thanh toán, bạn bị trừ 10 điểm tín nhiệm. Nếu điểm tín nhiệm xuống dưới 50, tài khoản sẽ bị tạm khóa.',
@@ -65,13 +69,20 @@ export async function sendPaymentRequestEmail({ project, pledge, backer }) {
     title: 'Dự án đã thành công — thanh toán cam kết của bạn',
     intro: `Xin chào <b>${escapeHtml(backer.full_name)}</b>, dự án <b>${title}</b>${code ? ` (${code})` : ''} đã đạt ngưỡng thành công và đang nhận tiền. Cam kết của bạn là <b>${amount}</b>.`,
     extraHtml: `
-      <div style="text-align:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:18px">
-        <div style="font-size:12px;font-weight:700;color:#64748b;letter-spacing:.6px;text-transform:uppercase;margin-bottom:8px">Quét mã để thanh toán</div>
-        <img src="${escapeHtml(qrUrl)}" alt="Mã QR thanh toán" width="190" height="190" style="display:block;margin:0 auto;border-radius:8px;background:#fff" />
-        <div style="font-size:13px;color:#334155;margin-top:10px">Số tiền <b>${amount}</b> · Hạn thanh toán <b>${deadlineText}</b></div>
-        <div style="font-size:12px;color:#64748b;margin-top:6px">Mã dự án: <b>${code}</b> · Nội dung chuyển khoản có mã dự án để đối soát.</div>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:18px">
+        <div style="font-size:12px;font-weight:700;color:#64748b;letter-spacing:.6px;text-transform:uppercase;margin-bottom:10px">Thông tin thanh toán</div>
+        <div style="font-size:13px;color:#334155;line-height:1.8">
+          <div>Mã dự án: <b>${code || '—'}</b></div>
+          <div>Tên dự án: <b>${title}</b></div>
+          <div>Số tiền cam kết: <b>${amount}</b></div>
+          <div>Hạn thanh toán: <b>${deadlineText}</b></div>
+        </div>
+        <div style="font-size:12px;color:#64748b;margin-top:10px;line-height:1.6">
+          Vào mục <b>Dự án của tôi</b>, tìm dự án đang được yêu cầu thanh toán và bấm <b>Thanh toán</b> để chọn VNPay.
+          Thông tin dự án và số tiền đã được điền tự động.
+        </div>
       </div>`,
-    buttonText: 'Thanh toán qua VNPay',
+    buttonText: 'Đến Dự án của tôi để thanh toán',
     url: payUrl,
     footer: `Vui lòng thanh toán trước <b>${deadlineText}</b>. Quá hạn, bạn bị trừ 10 điểm tín nhiệm; nếu điểm tín nhiệm dưới 50, tài khoản sẽ bị tạm khóa cho đến khi quản trị viên xử lý.`,
   });
@@ -86,12 +97,12 @@ export async function sendPaymentRequestEmail({ project, pledge, backer }) {
 
 /** Nhắc thanh toán sau 2 ngày kể từ email cam kết (2). */
 export async function sendPaymentReminderEmail({ project, pledge, backer }) {
-  const token = signPaymentToken(pledge.id);
-  const payUrl = paymentLink(pledge.id, { token });
-  const qrUrl = paymentQrUrl(pledge.id, { token });
   const deadline = pledge.payment_due_at || project.payment_deadline;
   const amount = money(pledge.amount);
+  const title = escapeHtml(project.title);
+  const code = escapeHtml(project.project_code || '');
   const deadlineText = escapeHtml(dateTime(deadline));
+  const payUrl = myProjectsUrl(pledge.id);
 
   const text = [
     `Xin chào ${backer.full_name},`,
@@ -99,7 +110,7 @@ export async function sendPaymentReminderEmail({ project, pledge, backer }) {
     `Bạn chưa thanh toán cam kết ${amount} cho dự án “${project.title}”${project.project_code ? ` (${project.project_code})` : ''}.`,
     `Hạn thanh toán: ${dateTime(deadline)} (${remainingText(deadline)}).`,
     '',
-    'Thanh toán ngay:',
+    'Vào mục “Dự án của tôi” để thanh toán qua VNPay:',
     payUrl,
     '',
     'Quá hạn, bạn bị trừ 10 điểm tín nhiệm. Nếu điểm dưới 50, tài khoản sẽ bị tạm khóa.',
@@ -107,13 +118,20 @@ export async function sendPaymentReminderEmail({ project, pledge, backer }) {
 
   const html = emailLayout({
     title: 'Nhắc thanh toán cam kết tài trợ',
-    intro: `Xin chào <b>${escapeHtml(backer.full_name)}</b>, cam kết <b>${amount}</b> cho dự án <b>${escapeHtml(project.title)}</b> chưa được thanh toán. Hạn thanh toán là <b>${deadlineText}</b> (${remainingText(deadline)}).`,
+    intro: `Xin chào <b>${escapeHtml(backer.full_name)}</b>, cam kết <b>${amount}</b> cho dự án <b>${title}</b> chưa được thanh toán. Hạn thanh toán là <b>${deadlineText}</b> (${remainingText(deadline)}).`,
     extraHtml: `
-      <div style="text-align:center;background:#fffbeb;border:1px solid #fde68a;border-radius:14px;padding:16px">
-        <img src="${escapeHtml(qrUrl)}" alt="Mã QR thanh toán" width="170" height="170" style="display:block;margin:0 auto;border-radius:8px;background:#fff" />
-        <div style="font-size:13px;color:#92400e;margin-top:10px">Quét mã hoặc bấm nút bên dưới để thanh toán <b>${amount}</b>.</div>
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:14px;padding:16px">
+        <div style="font-size:13px;color:#92400e;line-height:1.8">
+          <div>Mã dự án: <b>${code || '—'}</b></div>
+          <div>Tên dự án: <b>${title}</b></div>
+          <div>Số tiền cam kết: <b>${amount}</b></div>
+          <div>Hạn thanh toán: <b>${deadlineText}</b></div>
+        </div>
+        <div style="font-size:12px;color:#92400e;margin-top:10px;line-height:1.6">
+          Mở mục <b>Dự án của tôi</b>, bấm <b>Thanh toán</b> bên cạnh dự án và chọn VNPay.
+        </div>
       </div>`,
-    buttonText: 'Thanh toán ngay',
+    buttonText: 'Thanh toán trong Dự án của tôi',
     url: payUrl,
     footer: `Quá hạn thanh toán, bạn bị trừ 10 điểm tín nhiệm. Nếu điểm tín nhiệm dưới 50, tài khoản sẽ bị tạm khóa.`,
   });

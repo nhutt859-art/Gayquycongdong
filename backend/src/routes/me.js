@@ -12,7 +12,6 @@ import { notify } from '../services/notifications.js';
 import { refreshRecommendations } from '../services/ai.js';
 import { resendKycEmail, submitKyc } from '../services/kyc.js';
 import { applyTrustEvent, getTrustDetail } from '../services/trust.js';
-import { paymentLink, paymentQrUrl } from '../services/payment-links.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -313,14 +312,7 @@ router.get(
       [req.user.id],
     );
     res.json({
-      items: rows.map((row) => {
-        const item = { ...row, amount: Number(row.amount) };
-        if (row.status === 'payment_due' && row.project_status === 'payment_collection') {
-          item.payment_url = paymentLink(row.id);
-          item.qr_url = paymentQrUrl(row.id);
-        }
-        return item;
-      }),
+      items: rows.map((row) => ({ ...row, amount: Number(row.amount) })),
     });
   }),
 );

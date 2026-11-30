@@ -15,7 +15,6 @@ import {
   notifyStakeholders,
 } from '../services/project-completion.js';
 import { failProject, settleProject } from '../services/project-lifecycle.js';
-import { paymentLink, paymentQrUrl } from '../services/payment-links.js';
 import {
   PAYOUT_READY_STATUSES,
   SUCCESS_STATUS_SQL,
@@ -396,10 +395,6 @@ router.get(
       if (mp.rowCount) {
         myPledge = { ...mp.rows[0], amount: Number(mp.rows[0].amount) };
         myPledgeTotal = myPledge.amount;
-        if (myPledge.status === 'payment_due' && project.status === 'payment_collection') {
-          myPledge.payment_url = paymentLink(myPledge.id);
-          myPledge.qr_url = paymentQrUrl(myPledge.id);
-        }
       }
     }
 
@@ -803,7 +798,7 @@ router.post(
       return res.json({
         project: mapProject(result.project),
         message:
-          'Chiến dịch đã đạt ngưỡng thành công và chuyển sang giai đoạn nhận tiền. Email thanh toán kèm mã QR đã được gửi cho nhà tài trợ.',
+          'Chiến dịch đã đạt ngưỡng thành công và chuyển sang giai đoạn nhận tiền. Email hướng dẫn thanh toán đã được gửi; nhà tài trợ thanh toán trong mục “Dự án của tôi”.',
       });
     }
 
@@ -1165,7 +1160,7 @@ router.post(
       risk: result.risk,
       fraud: result.fraud,
       message:
-        'Đã ghi nhận cam kết tài trợ. Bạn chưa cần thanh toán ngay — khi dự án đạt ngưỡng thành công và kết thúc gây quỹ, GâyQuỹ+ sẽ gửi email kèm mã QR thanh toán trong 5 ngày.',
+        'Đã ghi nhận cam kết tài trợ. Bạn chưa cần thanh toán ngay — khi dự án đạt ngưỡng thành công và kết thúc gây quỹ, GâyQuỹ+ sẽ gửi email nhắc thanh toán; bạn thanh toán trong mục “Dự án của tôi” trong 5 ngày.',
     });
   }),
 );

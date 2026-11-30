@@ -18,6 +18,13 @@ body { @apply bg-slate-50 text-slate-800; font-family: 'Be Vietnam Pro', Inter, 
 }
 .rich-editor .ck.ck-editor__top .ck-sticky-panel .ck-toolbar {
   @apply rounded-t-xl border-0 border-b border-slate-200 bg-slate-50;
+  height: auto;
+  min-height: 40px;
+}
+/* Thanh công cụ xuống dòng thay vì giấu nút video vào mục “Xem thêm”. */
+.rich-editor .ck.ck-toolbar > .ck-toolbar__items {
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .rich-editor .ck.ck-editor__main > .ck-editor__editable {
   min-height: var(--rich-editor-min-height, 220px);
@@ -30,16 +37,21 @@ body { @apply bg-slate-50 text-slate-800; font-family: 'Be Vietnam Pro', Inter, 
   @apply my-1;
 }
 .rich-editor .ck.ck-editor__main > .ck-editor__editable h2 {
-  font-size: 1.6rem;
-  line-height: 1.3;
+  font-size: 2rem;
+  line-height: 1.25;
   font-weight: 700;
   @apply my-3 text-slate-900;
 }
 .rich-editor .ck.ck-editor__main > .ck-editor__editable h3 {
-  font-size: 1.2rem;
+  font-size: 1.25rem;
   line-height: 1.4;
   font-weight: 600;
   @apply my-2 text-slate-800;
+}
+/* Cỡ chữ của tiêu đề do mục “Tiêu đề lớn/nhỏ” quyết định, không bị style cũ đè. */
+.rich-editor .ck.ck-editor__main > .ck-editor__editable h2 span,
+.rich-editor .ck.ck-editor__main > .ck-editor__editable h3 span {
+  font-size: inherit !important;
 }
 .rich-editor .ck.ck-editor__main > .ck-editor__editable .text-tiny { font-size: 0.7em; }
 .rich-editor .ck.ck-editor__main > .ck-editor__editable .text-small { font-size: 0.85em; }
@@ -50,8 +62,9 @@ body { @apply bg-slate-50 text-slate-800; font-family: 'Be Vietnam Pro', Inter, 
 .rich-text { @apply text-sm leading-relaxed text-slate-700; }
 .rich-text > * + * { @apply mt-2; }
 .rich-text p { @apply my-1; }
-.rich-text h2 { @apply mb-2 mt-6 text-2xl font-bold leading-snug text-slate-900; }
-.rich-text h3 { @apply mb-1.5 mt-4 text-lg font-semibold leading-snug text-slate-800; }
+.rich-text h2 { @apply mb-2 mt-6 font-bold leading-snug text-slate-900; font-size: 2rem; }
+.rich-text h3 { @apply mb-1.5 mt-4 font-semibold leading-snug text-slate-800; font-size: 1.25rem; }
+.rich-text h2 span, .rich-text h3 span { font-size: inherit !important; }
 .rich-text h4 { @apply mb-1 mt-3 text-base font-semibold text-slate-800; }
 .rich-text strong, .rich-text b { @apply font-semibold text-slate-900; }
 .rich-text ul { @apply my-2 list-disc space-y-1 pl-5; }
@@ -62,6 +75,8 @@ body { @apply bg-slate-50 text-slate-800; font-family: 'Be Vietnam Pro', Inter, 
 .rich-text figure { @apply my-3; }
 .rich-text figure.media, .rich-text > iframe { @apply my-3 w-full; }
 .rich-text iframe { @apply aspect-video w-full rounded-xl border border-slate-200; }
+.rich-text .rich-video-fallback { @apply mt-1 block text-xs text-slate-500; }
+.rich-text .rich-video-fallback a { @apply text-emerald-700 underline; }
 .rich-text figcaption { @apply mt-1 text-center text-xs text-slate-500; }
 .rich-text hr { @apply my-4 border-slate-200; }
 .rich-text pre { @apply overflow-x-auto rounded-xl bg-slate-900 p-3 text-xs text-slate-100; }

@@ -22,8 +22,8 @@ import {
  *   awaiting_disbursement ──(admin duyệt)──▶ disbursed
  *
  * Mỗi cam kết chỉ được tạo một lần cho một dự án. Khi dự án thành công, nhà
- * tài trợ nhận email cam kết (2) kèm QR/thanh toán, được nhắc sau 2 ngày và bị
- * trừ 10 điểm tín nhiệm nếu quá hạn 5 ngày.
+ * tài trợ nhận email hướng dẫn thanh toán trong mục “Dự án của tôi”, được nhắc
+ * sau 2 ngày và bị trừ 10 điểm tín nhiệm nếu quá hạn 5 ngày.
  */
 
 export const PAYMENT_WINDOW_DAYS = Math.max(1, Number(process.env.PAYMENT_WINDOW_DAYS || 5));
@@ -64,7 +64,7 @@ async function paidTotal(db, projectId) {
   return Number(rows[0]?.total || 0);
 }
 
-/** Gửi email cam kết (2) kèm QR/thanh toán cho mọi cam kết đang chờ trả tiền. */
+/** Gửi email hướng dẫn thanh toán trong “Dự án của tôi” cho mọi cam kết đang chờ trả tiền. */
 export async function sendPaymentRequestEmails(project) {
   const { rows } = await query(
     `select pl.id, pl.amount, pl.payment_due_at,
@@ -199,7 +199,7 @@ export async function settleProject(projectId, { early = false, actorId = null }
     };
     await notifyStakeholders(client, next, {
       type: 'project',
-      content: `Chiến dịch “${next.title}” đã thành công với ${money(committed.total)} cam kết (ngưỡng ${money(target)}). Nhà tài trợ có ${PAYMENT_WINDOW_DAYS} ngày để thanh toán; email kèm mã QR đã được gửi.`,
+      content: `Chiến dịch “${next.title}” đã thành công với ${money(committed.total)} cam kết (ngưỡng ${money(target)}). Nhà tài trợ có ${PAYMENT_WINDOW_DAYS} ngày để thanh toán trong mục “Dự án của tôi”; email hướng dẫn đã được gửi.`,
       ownerContent: `Dự án “${next.title}” đã thành công với ${money(committed.total)} cam kết. Hệ thống đang gửi email thanh toán cho nhà tài trợ trong ${PAYMENT_WINDOW_DAYS} ngày.`,
       adminContent: `Dự án “${next.title}” đã thành công với ${money(committed.total)} cam kết, đang nhận tiền trong ${PAYMENT_WINDOW_DAYS} ngày.`,
       adminLink: '/admin/du-an',
@@ -386,8 +386,8 @@ export async function processPaymentReminders() {
       ]);
       await notify(pool, pledge.backer_id, {
         type: 'payment',
-        content: `Cam kết ${money(pledge.amount)} cho dự án “${project.title}” sắp đến hạn. Vui lòng thanh toán để tránh bị trừ 10 điểm tín nhiệm.`,
-        link: `/du-an/${project.id}`,
+        content: `Cam kết ${money(pledge.amount)} cho dự án “${project.title}” sắp đến hạn. Vào mục “Dự án của tôi” để thanh toán và tránh bị trừ 10 điểm tín nhiệm.`,
+        link: `/du-an-cua-toi?payment=${pledge.id}`,
       });
       sent += 1;
     }

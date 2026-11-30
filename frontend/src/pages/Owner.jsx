@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import {
@@ -30,6 +30,7 @@ import {
 import { parseImageList, readImageFile } from '../lib/images';
 import { RichText, RichTextEditor, richTextToPlain } from '../components/RichText';
 import MoneyInput from '../components/MoneyInput';
+import PaymentMethodsModal from '../components/PaymentMethodsModal';
 
 // UC06 mời collaborator + UC07 chấp nhận + UC08 sửa/cập nhật + UC12 đóng chiến dịch
 // UC17 payout request + UC20 đăng bản tin
@@ -48,7 +49,10 @@ function ownerTabOf(project) {
 
 export function MyProjects() {
   const { currentUser, refreshSession, toast } = useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState({ owned: [], collaborating: [], invitations: [] });
+  const [pledges, setPledges] = useState([]);
+  const [paymentPledge, setPaymentPledge] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -59,12 +63,16 @@ export function MyProjects() {
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/me/projects');
+      const [res, pledgeRes] = await Promise.all([
+        api.get('/me/projects'),
+        api.get('/me/pledges').catch(() => ({ items: [] })),
+      ]);
       setData({
         owned: res?.owned || [],
         collaborating: res?.collaborating || [],
         invitations: res?.invitations || [],
       });
+      setPledges(pledgeRes?.items || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -75,6 +83,43 @@ export function MyProjects() {
   useEffect(() => {
     load();
   }, [load, reloadTick]);
+
+  const paymentPledges = useMemo(
+    () =>
+      pledges
+        .filter((pledge) => pledge.status === 'payment_due' && pledge.project_status === 'payment_collection')
+        .sort((a, b) => new Date(a.payment_due_at || 0) - new Date(b.payment_due_at || 0)),
+    [pledges],
+  );
+
+  const paymentParam = searchParams.get('payment');
+  useEffect(() => {
+    if (!paymentParam || !paymentPledges.length) return;
+    const found = paymentPledges.find((pledge) => pledge.id === paymentParam);
+    if (found) setPaymentPledge(found);
+  }, [paymentParam, paymentPledges]);
+
+  const clearPaymentParam = () => {
+    if (!searchParams.has('payment')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('payment');
+    setSearchParams(next, { replace: true });
+  };
+
+  const openPayment = (pledge) => {
+    setPaymentPledge(pledge);
+    clearPaymentParam();
+  };
+
+  const closePayment = () => {
+    setPaymentPledge(null);
+    clearPaymentParam();
+  };
+
+  const handlePaymentPaid = useCallback(() => {
+    setReloadTick((tick) => tick + 1);
+    refreshSession?.();
+  }, [refreshSession]);
 
   const handleInvitation = async (projectId, action) => {
     setBusy(projectId);
@@ -106,7 +151,13 @@ export function MyProjects() {
     <div className="space-y-4">
       <PageHeader
         title="Dự án của tôi"
-        subtitle={currentUser ? `${currentUser.full_name} · ${totalProjects} dự án đang quản lý` : ''}
+        subtitle={
+          currentUser
+            ? `${currentUser.full_name} · ${totalProjects} dự án đang quản lý${
+                paymentPledges.length ? ` · ${paymentPledges.length} cam kết cần thanh toán` : ''
+              }`
+            : ''
+        }
         action={
           currentUser?.role !== 'admin' ? (
             <Link to="/tao-du-an" className="btn-primary text-sm">+ Tạo dự án</Link>
@@ -116,6 +167,54 @@ export function MyProjects() {
 
       {loading && <Loading text="Đang tải dự án…" />}
       {!loading && error && <ErrorState message={error} onRetry={() => setReloadTick((t) => t + 1)} />}
+
+      {!loading && !error && paymentPledges.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <h2 className="font-bold text-amber-900">Dự án đang được yêu cầu thanh toán ({paymentPledges.length})</h2>
+            <p className="text-xs text-slate-500">Chọn “Thanh toán” để thanh toán qua VNPay. MoMo sẽ được hỗ trợ sau.</p>
+          </div>
+          {paymentPledges.map((pledge) => (
+            <div
+              key={pledge.id}
+              className="card flex flex-wrap items-center gap-4 border-amber-200 bg-amber-50/50 p-4"
+            >
+              <ProjectCover
+                project={{
+                  title: pledge.project_title,
+                  cover_emoji: pledge.cover_emoji,
+                  cover_image_url: pledge.cover_image_url,
+                }}
+                className="h-16 w-24 shrink-0"
+                emojiClass="text-2xl"
+              />
+              <div className="min-w-52 flex-1">
+                <Link to={`/du-an/${pledge.project_id}`} className="font-bold link">
+                  {pledge.project_title}
+                </Link>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  {pledge.project_code && <span className="badge bg-white text-slate-600">{pledge.project_code}</span>}
+                  <StatusBadge status={pledge.project_status} />
+                  <span>
+                    Hạn thanh toán:{' '}
+                    <b className="text-amber-800">{formatDate(pledge.payment_due_at || pledge.payment_deadline)}</b>
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-amber-800">
+                  Cam kết đã đến hạn thanh toán.
+                  {pledge.reminded_at ? ` Đã nhắc thanh toán ${formatDate(pledge.reminded_at)}.` : ''}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-lg font-bold text-amber-900">{vnd(pledge.amount)}</div>
+                <button className="btn-primary mt-1 text-sm" onClick={() => openPayment(pledge)}>
+                  Thanh toán
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {!loading && !error && needsProjectTrust && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
@@ -160,7 +259,7 @@ export function MyProjects() {
         </section>
       )}
 
-      {!loading && !error && totalProjects === 0 && (
+      {!loading && !error && totalProjects === 0 && paymentPledges.length === 0 && (
         <EmptyState
           icon="📁"
           title="Chưa có dự án nào"
@@ -244,6 +343,13 @@ export function MyProjects() {
           ))}
         </section>
       )}
+
+      <PaymentMethodsModal
+        open={Boolean(paymentPledge)}
+        pledge={paymentPledge}
+        onClose={closePayment}
+        onPaid={handlePaymentPaid}
+      />
     </div>
   );
 }
@@ -780,7 +886,7 @@ export function ManageProject() {
                   <>
                     <p className="mt-1 text-xs text-slate-600">
                       Dự án đã đạt ngưỡng thành công <b>{vnd(successTarget)}</b>. Bạn có thể chốt sớm để chuyển sang
-                      giai đoạn nhận tiền; email kèm mã QR thanh toán sẽ được gửi ngay cho nhà tài trợ.
+                      giai đoạn nhận tiền; email hướng dẫn thanh toán sẽ được gửi ngay cho nhà tài trợ.
                     </p>
                     <button
                       className="btn-primary mt-3 w-full text-sm"
@@ -1251,7 +1357,7 @@ export function ManageProject() {
           <div className="space-y-2 text-sm text-slate-600">
             <p>
               Dự án đã đạt ngưỡng <b>{vnd(successTarget)}</b>. Khi xác nhận, hệ thống chuyển dự án sang{' '}
-              <b>Đang nhận tiền</b> và gửi email kèm mã QR/liên kết VNPay cho toàn bộ nhà tài trợ.
+              <b>Đang nhận tiền</b> và gửi email hướng dẫn thanh toán cho toàn bộ nhà tài trợ.
             </p>
             <p className="rounded-xl bg-amber-50 p-2 text-xs text-amber-800">
               Nhà tài trợ có <b>5 ngày</b> để thanh toán, nhắc nhở sau 2 ngày. Quá hạn bị trừ 10 điểm tín nhiệm. Sau khi

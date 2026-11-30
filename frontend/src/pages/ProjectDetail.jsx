@@ -233,33 +233,23 @@ export default function ProjectDetail() {
       )}
       {myPledge?.status === 'payment_due' && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
-          <div className="flex flex-wrap items-center gap-4">
-            {myPledge.qr_url && (
-              <img
-                src={myPledge.qr_url}
-                alt="Mã QR thanh toán cam kết"
-                className="h-28 w-28 rounded-xl border border-amber-200 bg-white p-1"
-                loading="lazy"
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              <h2 className="font-bold text-amber-900">Dự án đã thành công — cam kết của bạn đến hạn thanh toán</h2>
-              <p className="mt-1 text-sm text-amber-800">
-                Số tiền <b>{vnd(myPledge.amount)}</b>
-                {myPledge.payment_due_at || project.payment?.deadline ? (
-                  <> · Hạn thanh toán <b>{formatDate(myPledge.payment_due_at || project.payment?.deadline)}</b></>
-                ) : null}
-              </p>
-              <p className="mt-1 text-xs text-amber-700">
-                Hệ thống đã gửi email kèm mã QR. Quá hạn thanh toán, bạn bị trừ 10 điểm tín nhiệm; nếu điểm dưới 50,
-                tài khoản sẽ bị khóa.
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {myPledge.payment_url && (
-                  <a href={myPledge.payment_url} className="btn-primary text-sm">Thanh toán qua VNPay</a>
-                )}
-                <Link to="/ca-nhan" className="btn-ghost text-sm">Xem lịch sử tài trợ</Link>
-              </div>
+          <div className="min-w-0">
+            <h2 className="font-bold text-amber-900">Dự án đã thành công — cam kết của bạn đến hạn thanh toán</h2>
+            <p className="mt-1 text-sm text-amber-800">
+              Số tiền <b>{vnd(myPledge.amount)}</b>
+              {myPledge.payment_due_at || project.payment?.deadline ? (
+                <> · Hạn thanh toán <b>{formatDate(myPledge.payment_due_at || project.payment?.deadline)}</b></>
+              ) : null}
+            </p>
+            <p className="mt-1 text-xs text-amber-700">
+              Hệ thống đã gửi email nhắc thanh toán. Vào mục “Dự án của tôi” và bấm “Thanh toán” để chọn VNPay. Quá hạn
+              thanh toán, bạn bị trừ 10 điểm tín nhiệm; nếu điểm dưới 50, tài khoản sẽ bị khóa.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Link to={`/du-an-cua-toi?payment=${myPledge.id}`} className="btn-primary text-sm">
+                Thanh toán trong Dự án của tôi
+              </Link>
+              <Link to="/ca-nhan" className="btn-ghost text-sm">Xem lịch sử tài trợ</Link>
             </div>
           </div>
         </div>
@@ -526,8 +516,13 @@ export default function ProjectDetail() {
                   <span>Số tiền</span>
                   <b>{vnd(myPledge.amount)}</b>
                 </div>
-                {myPledge.status === 'payment_due' && myPledge.payment_url && (
-                  <a href={myPledge.payment_url} className="btn-primary mt-1 block text-center text-xs">Thanh toán ngay</a>
+                {myPledge.status === 'payment_due' && (
+                  <Link
+                    to={`/du-an-cua-toi?payment=${myPledge.id}`}
+                    className="btn-primary mt-1 block text-center text-xs"
+                  >
+                    Thanh toán ngay
+                  </Link>
                 )}
                 {myPledge.status === 'committed' && (
                   <p className="text-[11px] text-slate-500">
@@ -538,7 +533,7 @@ export default function ProjectDetail() {
             )}
             <div className="text-xs text-slate-500">
               Cam kết <b>chưa trừ tiền</b>. Bạn chỉ thanh toán khi dự án đạt <b>150% mục tiêu</b> vào cuối thời gian
-              gây quỹ và nhận được email kèm mã QR trong 5 ngày.
+              gây quỹ. Hệ thống gửi email nhắc thanh toán; bạn thanh toán trong mục “Dự án của tôi” trong 5 ngày.
             </div>
           </div>
 

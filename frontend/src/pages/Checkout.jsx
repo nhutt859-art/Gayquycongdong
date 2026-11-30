@@ -158,11 +158,11 @@ export default function Checkout() {
         {!canPledge && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
             ⛔ {blockedMessage}
-            {myPledge?.status === 'payment_due' && myPledge.payment_url && (
+            {myPledge?.status === 'payment_due' && (
               <div className="mt-2">
-                <a href={myPledge.payment_url} className="btn-primary inline-block text-sm">
-                  Thanh toán ngay
-                </a>
+                <Link to={`/du-an-cua-toi?payment=${myPledge.id}`} className="btn-primary inline-block text-sm">
+                  Thanh toán trong Dự án của tôi
+                </Link>
                 <div className="mt-1 text-xs">
                   Hạn thanh toán: <b>{formatDate(myPledge.payment_due_at || project.payment_deadline)}</b>
                 </div>
@@ -256,8 +256,8 @@ export default function Checkout() {
                   đóng sớm vì đã đủ ngưỡng.
                 </li>
                 <li>
-                  Khi dự án thành công, hệ thống gửi email kèm mã QR/liên kết thanh toán. Tôi có <b>5 ngày</b> để thanh toán
-                  kể từ khi nhận thông báo.
+                  Khi dự án thành công, hệ thống gửi email nhắc thanh toán. Tôi vào mục <b>Dự án của tôi</b> để thanh
+                  toán qua VNPay trong <b>5 ngày</b> kể từ khi nhận thông báo.
                 </li>
                 <li>
                   Hệ thống nhắc thanh toán sau <b>2 ngày</b>. Quá hạn, tôi bị trừ <b>10 điểm tín nhiệm</b>; nếu điểm tín nhiệm
@@ -302,8 +302,9 @@ export default function Checkout() {
               <div className="flex justify-between gap-2"><span>Trạng thái</span><b>{pledgeStatusVi[result?.pledge?.status] || 'Đã cam kết'}</b></div>
             </div>
             <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-left text-xs text-sky-800">
-              Khi dự án đạt 150% mục tiêu và kết thúc gây quỹ, bạn sẽ nhận email kèm mã QR/liên kết thanh toán trong vòng
-              5 ngày. Nếu dự án không thành công, cam kết sẽ tự động được hủy và bạn không phải thanh toán.
+              Khi dự án đạt 150% mục tiêu và kết thúc gây quỹ, bạn sẽ nhận email nhắc thanh toán. Vào mục “Dự án của
+              tôi” để thanh toán qua VNPay trong vòng 5 ngày. Nếu dự án không thành công, cam kết sẽ tự động được hủy và
+              bạn không phải thanh toán.
             </div>
             <div className="flex flex-wrap justify-center gap-2">
               <Link to={`/du-an/${project.id}`} className="btn-primary text-sm">Xem dự án</Link>

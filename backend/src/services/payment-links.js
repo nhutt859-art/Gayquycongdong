@@ -4,7 +4,7 @@ const JWT_SECRET = process.env.JWT_SECRET;
 const TOKEN_TYPE = 'pledge-payment';
 const TOKEN_TTL = String(process.env.PAYMENT_LINK_TTL || '10d');
 
-/** Origin công khai của API, dùng khi dựng liên kết thanh toán trong email/QR. */
+/** Origin công khai của API, dùng cho liên kết thanh toán cũ trong email/QR. */
 export function apiPublicUrl() {
   const fromEnv =
     process.env.API_PUBLIC_URL ||
