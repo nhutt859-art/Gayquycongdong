@@ -1,13 +1,9 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
-import { z } from 'zod';
 import { query } from '../db.js';
 import { ApiError, asyncHandler } from '../lib/errors.js';
 import { clientIp } from '../lib/ip.js';
-import { canonicalVietnamesePhone } from '../lib/phone.js';
-import { parse } from '../lib/validate.js';
 import { requireAuth } from '../middleware/auth.js';
-import { rateLimit } from '../middleware/rate-limit.js';
 import {
   isVnpayConfigured,
   isVnpayMock,
@@ -21,8 +17,6 @@ import {
   createPledgePayment,
   failVnpayPayment,
   finalizeVnpayPayment,
-  sendPaymentOtp,
-  verifyPaymentOtp,
   vnpayOrderInfo,
 } from '../services/pledge-payments.js';
 import { paymentLink, paymentQrUrl, verifyPaymentToken } from '../services/payment-links.js';
@@ -30,36 +24,6 @@ import { paymentLink, paymentQrUrl, verifyPaymentToken } from '../services/payme
 const router = Router();
 
 const RESULT_PATH = '/thanh-toan/ket-qua';
-
-const sponsorSchema = z.object({
-  full_name: z.string().trim().min(2, 'Vui lòng nhập họ tên nhà tài trợ.').max(120),
-  phone: z.string().trim().min(8, 'Vui lòng nhập số điện thoại.').max(30),
-  email: z.string().trim().email('Email không hợp lệ.').max(160),
-});
-
-const bankSchema = z.object({
-  bank_code: z.enum(['VIETCOMBANK', 'SACOMBANK', 'ACB', 'NCB'], {
-    message: 'Vui lòng chọn ngân hàng.',
-  }),
-  card_number: z
-    .string()
-    .trim()
-    .regex(/^\d{12,19}$/, 'Số thẻ phải gồm 12–19 chữ số.'),
-  cardholder_name: z.string().trim().min(2, 'Vui lòng nhập tên chủ thẻ.').max(120),
-  issue_date: z
-    .string()
-    .trim()
-    .regex(/^(0[1-9]|1[0-2])\/\d{2}$/, 'Ngày phát hành theo định dạng MM/YY.'),
-});
-
-const otpSendSchema = z.object({
-  sponsor: sponsorSchema,
-  bank: bankSchema,
-});
-
-const otpVerifySchema = z.object({
-  otp: z.string().trim().regex(/^\d{6}$/, 'Mã OTP gồm 6 chữ số.'),
-});
 
 function appUrl() {
   return String(process.env.APP_URL || 'https://dacntt-web.vercel.app').replace(/\/+$/, '');
@@ -259,8 +223,8 @@ function pledgeSummary(pledge) {
 
 // ============================================================
 // POST /api/payments/pledge/:pledgeId/session — mở phiên thanh toán
-// Trả mode=mock để frontend chạy luồng nhập thẻ + OTP ngay trong web.
-// Nếu đã cấu hình VNPay thật, trả payment_url để chuyển sang cổng VNPay.
+// Trả payment_url để frontend chuyển thẳng sang cổng VNPay.
+// mode=mock chỉ dùng khi chưa cấu hình merchant (trang mô phỏng).
 // ============================================================
 router.post(
   '/pledge/:pledgeId/session',
@@ -295,65 +259,8 @@ router.post(
         created_at: result.transaction.created_at,
       },
       order_info: vnpayOrderInfo(result.pledge),
-      payment_url: result.paymentMode === 'vnpay' ? result.paymentUrl : null,
+      payment_url: result.paymentUrl,
     });
-  }),
-);
-
-// ============================================================
-// POST /api/payments/pledge/:pledgeId/otp/send — gửi OTP về email nhà tài trợ
-// ============================================================
-router.post(
-  '/pledge/:pledgeId/otp/send',
-  requireAuth,
-  rateLimit({
-    name: 'payment-otp-send',
-    windowMs: 10 * 60 * 1000,
-    max: 10,
-    key: (req) => `${req.user?.id}:${req.params.pledgeId}`,
-  }),
-  asyncHandler(async (req, res) => {
-    const body = parse(otpSendSchema, req.body);
-    const phone = canonicalVietnamesePhone(body.sponsor.phone);
-    if (!phone) {
-      throw new ApiError(400, 'Số điện thoại không hợp lệ. Dùng số di động Việt Nam 10 số hoặc số cố định 11 số.', {
-        field: 'phone',
-      });
-    }
-
-    const result = await sendPaymentOtp(req.params.pledgeId, {
-      actor: req.user,
-      sponsor: {
-        full_name: body.sponsor.full_name,
-        phone,
-        email: body.sponsor.email.toLowerCase(),
-      },
-      bank: body.bank,
-    });
-
-    return res.json(result);
-  }),
-);
-
-// ============================================================
-// POST /api/payments/pledge/:pledgeId/otp/verify — xác thực OTP & hoàn tất
-// ============================================================
-router.post(
-  '/pledge/:pledgeId/otp/verify',
-  requireAuth,
-  rateLimit({
-    name: 'payment-otp-verify',
-    windowMs: 10 * 60 * 1000,
-    max: 30,
-    key: (req) => `${req.user?.id}:${req.params.pledgeId}`,
-  }),
-  asyncHandler(async (req, res) => {
-    const body = parse(otpVerifySchema, req.body);
-    const result = await verifyPaymentOtp(req.params.pledgeId, {
-      actor: req.user,
-      otp: body.otp,
-    });
-    return res.json(result);
   }),
 );
 

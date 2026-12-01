@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 
-const PAY_URL = String(process.env.VNPAY_URL || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html').trim();
-const TMN_CODE = String(process.env.VNPAY_TMN_CODE || '').trim();
-const HASH_SECRET = String(process.env.VNPAY_HASH_SECRET || '').trim();
-const RETURN_URL = String(process.env.VNPAY_RETURN_URL || '').trim();
-const FORCE_MOCK = String(process.env.VNPAY_MOCK || '').toLowerCase() === 'true';
+/** Bỏ khoảng trắng/ngoặc kép thường bị dán kèm khi cấu hình trên Render. */
+const cleanEnv = (value) => String(value || '').trim().replace(/^["']|["']$/g, '');
+
+const PAY_URL = cleanEnv(process.env.VNPAY_URL) || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
+const TMN_CODE = cleanEnv(process.env.VNPAY_TMN_CODE);
+const HASH_SECRET = cleanEnv(process.env.VNPAY_HASH_SECRET);
+const RETURN_URL = cleanEnv(process.env.VNPAY_RETURN_URL);
+const FORCE_MOCK = cleanEnv(process.env.VNPAY_MOCK).toLowerCase() === 'true';
 const MOCK_SECRET = String(process.env.VNPAY_MOCK_SECRET || process.env.JWT_SECRET || 'gayquy-mock-secret').trim();
 
 const hasCredentials = () => Boolean(TMN_CODE && HASH_SECRET && RETURN_URL);
@@ -38,24 +41,32 @@ export function normalizeIp(value) {
   return ip;
 }
 
-function sortedParams(params) {
-  return Object.keys(params)
-    .filter((key) => params[key] !== undefined && params[key] !== null && String(params[key]) !== '')
-    .sort()
-    .map((key) => [key, String(params[key])]);
+/**
+ * VNPay yêu cầu URL-encode giống nhau ở chuỗi ký và query gửi đi.
+ * Dấu cách phải là `+` (không phải `%20`) theo mẫu chính thức của VNPay.
+ */
+function vnpayEncode(value) {
+  return encodeURIComponent(String(value)).replace(/%20/g, '+');
 }
 
-/** Chuỗi dùng để ký: key=value&... chưa URL-encode, đã sắp xếp A→Z. */
+function encodedPairs(params) {
+  return Object.keys(params)
+    .filter((key) => params[key] !== undefined && params[key] !== null && String(params[key]) !== '')
+    .map((key) => [encodeURIComponent(key), vnpayEncode(params[key])])
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+}
+
+/** Chuỗi dùng để ký: key=value&... đã URL-encode, đã sắp xếp A→Z. */
 function signData(params) {
-  return sortedParams(params)
+  return encodedPairs(params)
     .map(([key, value]) => `${key}=${value}`)
     .join('&');
 }
 
-/** Chuỗi query gửi lên VNPay: đã URL-encode từng giá trị. */
+/** Chuỗi query gửi lên VNPay: dùng đúng encoding của chuỗi ký. */
 function encodeQuery(params) {
-  return sortedParams(params)
-    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+  return encodedPairs(params)
+    .map(([key, value]) => `${key}=${value}`)
     .join('&');
 }
 

@@ -291,7 +291,7 @@ Tất cả dưới tiền tố `/api`. Route cần đăng nhập dùng header `A
 | Giải ngân | `POST /projects/:id/payouts` |
 | Cá nhân | `GET/PATCH /me`, `POST /me/kyc`, `POST /me/kyc/resend`, `PUT /me/interests`, `GET /me/projects`, `GET /me/pledges`, `GET /me/transactions`, `GET /me/notifications`, `GET /me/recommendations` |
 | Lời mời | `POST /me/invitations/:projectId/accept`, `.../decline` |
-| Thanh toán | `GET /payments/config`, `GET /payments/pledge/:id`, `POST /payments/pledge/:id/session`, `POST /payments/pledge/:id/otp/send`, `POST /payments/pledge/:id/otp/verify`, `POST /payments/pledge/:id/cancel`, `GET /payments/vnpay/return`, `GET /payments/vnpay/ipn` |
+| Thanh toán | `GET /payments/config`, `GET /payments/pledge/:id`, `POST /payments/pledge/:id/session`, `POST /payments/pledge/:id/cancel`, `GET /payments/vnpay/return`, `GET /payments/vnpay/ipn` |
 | Admin | `GET /admin/stats`, duyệt/từ chối/hoàn tiền dự án, duyệt/từ chối giải ngân, cảnh báo gian lận, báo cáo, người dùng, `GET /admin/users/:id/kyc`, CRUD danh mục |
 
 Khi chủ dự án bị khóa, backend chuyển các dự án `draft`/`pending_review`/`active` sang `suspended`, thông báo cho cộng tác viên/nhà tài trợ/người theo dõi và chặn mọi thao tác quản lý của người không phải admin. Mở khóa sẽ khôi phục trạng thái trước đó từ `projects.suspended_from_status`.
@@ -310,9 +310,13 @@ Bộ dữ liệu `db:seed:realistic -- --apply` tạo 200 dự án với đủ t
 
 ## 8. VNPay sandbox
 
-Web dùng VNPay để thanh toán cam kết sau khi dự án thành công. Khi chưa điền
-`VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET`, backend tự chạy chế độ mô phỏng
-(`mode: "mock"`), không phát sinh giao dịch thật.
+Web dùng VNPay để thanh toán cam kết sau khi dự án thành công. Modal thanh toán
+chỉ hiển thị phương thức VNPay/MoMo; khi chọn VNPay và bấm “Tiếp tục thanh toán”,
+trình duyệt được chuyển thẳng sang cổng VNPay sandbox. Website không nhập thẻ,
+không chọn ngân hàng và không gửi OTP thanh toán qua email.
+
+Khi chưa điền `VNPAY_TMN_CODE` / `VNPAY_HASH_SECRET`, backend tự chạy chế độ
+mô phỏng (`mode: "mock"`), không phát sinh giao dịch thật.
 
 Cấu hình trong `backend/.env` và Render Environment:
 

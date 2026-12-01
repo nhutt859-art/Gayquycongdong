@@ -918,54 +918,15 @@ async function main() {
     body: {},
   });
   check(
-    'Mở phiên thanh toán mô phỏng trong web',
+    'Mở phiên thanh toán trả URL cổng VNPay',
     sessionC.status === 200 &&
       sessionC.data?.mode === 'mock' &&
-      !!sessionC.data?.transaction?.gateway_ref,
+      !!sessionC.data?.transaction?.gateway_ref &&
+      !!sessionC.data?.payment_url,
     JSON.stringify(sessionC.data),
   );
 
-  const otpSendC = await request('POST', `/payments/pledge/${pledgeCId}/otp/send`, {
-    token: backer.token,
-    body: {
-      sponsor: {
-        full_name: backer.user?.full_name || 'Nhà tài trợ kiểm thử',
-        phone: backer.user?.phone || '0912345678',
-        email: backer.user?.email || backer.email,
-      },
-      bank: {
-        bank_code: 'NCB',
-        card_number: '9704000000001234',
-        cardholder_name: 'NGUYEN VAN A',
-        issue_date: '12/25',
-      },
-    },
-  });
-  check(
-    'Gửi OTP về email nhà tài trợ',
-    otpSendC.status === 200 &&
-      otpSendC.data?.sent === true &&
-      /^\d{6}$/.test(String(otpSendC.data?.dev_otp || '')),
-    JSON.stringify(otpSendC.data),
-  );
-
-  let payC = { ok: false, reason: 'chưa thanh toán' };
-  if (otpSendC.data?.dev_otp) {
-    const verifyC = await request('POST', `/payments/pledge/${pledgeCId}/otp/verify`, {
-      token: backer.token,
-      body: { otp: otpSendC.data.dev_otp },
-    });
-    payC = {
-      ok:
-        verifyC.status === 200 &&
-        verifyC.data?.status === 'success' &&
-        Number(verifyC.data?.payment?.total) === 150000 &&
-        verifyC.data?.investor?.email === (backer.user?.email || backer.email),
-      reason: JSON.stringify(verifyC.data),
-    };
-  } else {
-    payC = await completeMockPayment(pledgeLinkC.data?.pledge?.payment_url);
-  }
+  const payC = await completeMockPayment(sessionC.data?.payment_url);
   check('Thanh toán VNPay sau khi dự án thành công', payC.ok, payC.reason);
 
   const paidC = await request('GET', `/projects/${projectC}`, { token: newToken });
