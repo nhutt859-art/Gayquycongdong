@@ -5,6 +5,7 @@ import { trainModel, predictAllProjects } from '../src/services/ai-model.js';
 import { refreshRecommendations } from '../src/services/ai.js';
 import { closePool } from '../src/db.js';
 import { backfillTrustEvents, recomputeTrustScores } from '../src/services/trust.js';
+import { assertSafeDatabaseTarget } from './lib/db-target.js';
 
 const { Client } = pg;
 const APPLY = process.argv.includes('--apply');
@@ -24,6 +25,10 @@ if (!APPLY && !DRY_RUN) {
   console.log('Chạy thử không ghi database: npm run db:seed:realistic -- --dry-run');
   console.log('Chạy thật: npm run db:seed:realistic -- --apply\n');
   process.exit(0);
+}
+
+if (APPLY) {
+  assertSafeDatabaseTarget(connectionString, 'npm run db:seed:realistic -- --apply');
 }
 
 const client = new Client({

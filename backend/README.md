@@ -105,6 +105,8 @@ Bạn tự tạo project và tự dán connection string vào `.env`; không c�
    > Nâng cấp database cũ: chạy `npm run db:migrate-trust` rồi `npm run trust:recompute` để tạo bằng chứng tín nhiệm và tính lại điểm theo mô hình hiện tại.
 
    > ⚠️ `db:setup` **DROP toàn bộ 18 bảng** trong schema `public` rồi tạo lại. Chỉ chạy trên database đồ án, không chạy trên dữ liệu thật.
+   >
+   > Từ bản này, `db:setup`, `db:seed` và `db:seed:realistic -- --apply` **từ chối chạy trên database remote** (chỉ cho phép `localhost` / `127.0.0.1` / `::1`) để tránh seed nhầm Neon. Nếu thật sự cần chạy remote, thêm `--force` hoặc đặt `ALLOW_REMOTE_DB_SETUP=true`.
 
 8. Chạy API:
 
@@ -133,6 +135,8 @@ Sau đó vẫn chạy `npm run db:check` → `npm run db:setup` → `npm run dev
 |---|---|---|---|
 | `DATABASE_URL` | ✅ | — | Chuỗi kết nối Postgres/Neon (nên dùng pooler) |
 | `DIRECT_URL` | — | rỗng | Dùng cho `db:setup`/`db:check` nếu có; fallback `DATABASE_URL` |
+| `ALLOW_REMOTE_DB_SETUP` | — | `false` | Cho phép `db:setup`/`db:seed`/`db:seed:realistic --apply` chạy trên database remote |
+| `SMOKE_ALLOW_REMOTE_DB` | — | `false` | Cho phép smoke test API local dùng `DATABASE_URL` remote (mặc định bị chặn) |
 | `JWT_SECRET` | ✅ | — | Tối thiểu 20 ký tự; server từ chối khởi động nếu thiếu |
 | `PORT` | — | `4000` | Cổng API |
 | `CORS_ORIGIN` | — | `http://localhost:5173` | Nhiều origin cách nhau bởi dấu phẩy |
@@ -247,10 +251,10 @@ Thứ tự ưu tiên khi không đặt `MAIL_PROVIDER`: `BREVO_API_KEY` → `RES
 | `npm run db:migrate-disbursement-statuses` | Thêm trạng thái “Chờ giải ngân” / “Đã giải ngân”; chuyển dữ liệu `successful` cũ sang trạng thái mới |
 | `npm run db:migrate-trust` | Thêm bảng `trust_events` và cột phạt báo cáo vào DB cũ; dọn sự kiện tín nhiệm cũ không còn dùng |
 | `npm run trust:recompute` | Sinh sự kiện tín nhiệm từ bằng chứng sẵn có và tính lại điểm toàn bộ người dùng |
-| `npm run db:setup` | DROP + CREATE schema rồi seed cơ bản |
-| `npm run db:seed` | Chỉ nạp lại seed cơ bản (không DROP bảng) |
+| `npm run db:setup` | DROP + CREATE schema rồi seed cơ bản (chặn DB remote, cần `--force`) |
+| `npm run db:seed` | Chỉ nạp lại seed cơ bản, không DROP bảng (chặn DB remote, cần `--force`) |
 | `npm run db:seed:realistic -- --dry-run` | Kiểm tra bộ dữ liệu 200 dự án trước khi ghi |
-| `npm run db:seed:realistic -- --apply` | Nạp lại dữ liệu lịch sử thực tế hơn |
+| `npm run db:seed:realistic -- --apply` | Nạp lại dữ liệu lịch sử thực tế hơn (chặn DB remote, cần `--force`) |
 | `npm run ai:train` | Huấn luyện mô hình dự đoán thành công và lưu version |
 | `npm run ai:refresh` | Huấn luyện lại + tạo lại toàn bộ dự báo/gợi ý |
 | `npm run ai:verify` | Kiểm tra model đang active, dự báo, gợi ý và cảnh báo gian lận đã lưu |
@@ -265,7 +269,9 @@ $env:API_URL='http://localhost:4100/api'
 node scripts/smoke.js
 ```
 
-Mặc định smoke test tạo tài khoản kiểm thử **trực tiếp trong DB** (đã xác thực email) để không gửi email ra ngoài. Nếu muốn kiểm tra đầy đủ luồng đăng ký + xác thực email, đặt `SMOKE_REGISTER_EMAIL` thành một hộp thư thật:
+Mặc định smoke test tạo tài khoản kiểm thử **trực tiếp trong DB** (đã xác thực email) để không gửi email ra ngoài. Vì vậy khi chạy API local, phải trỏ `DATABASE_URL` về đúng database local; script sẽ từ chối nếu phát hiện API local nhưng `DATABASE_URL` là database remote (bỏ qua bằng `SMOKE_ALLOW_REMOTE_DB=true`).
+
+Nếu muốn kiểm tra đầy đủ luồng đăng ký + xác thực email, đặt `SMOKE_REGISTER_EMAIL` thành một hộp thư thật:
 
 ```powershell
 $env:SMOKE_REGISTER_EMAIL='ban+smoke@example.com'

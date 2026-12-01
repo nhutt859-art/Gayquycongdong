@@ -3,10 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
 import { backfillTrustEvents, recomputeTrustScores } from '../src/services/trust.js';
+import { assertSafeDatabaseTarget } from './lib/db-target.js';
 
 const { Client } = pg;
 const seedOnly = process.argv.includes('--seed-only');
 
+const usingDirectUrl = Boolean(process.env.DIRECT_URL);
 const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL;
 const sslDisabled = String(process.env.PGSSL || 'require').toLowerCase() === 'disable';
 
@@ -26,6 +28,8 @@ if (!connectionString) {
   process.exit(1);
 }
 
+assertSafeDatabaseTarget(connectionString, seedOnly ? 'npm run db:seed' : 'npm run db:setup');
+
 const client = new Client({
   connectionString,
   ssl: sslDisabled ? false : { rejectUnauthorized: false },
@@ -36,6 +40,7 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 
 async function run() {
   console.log(`\n🔌 Kết nối: ${mask(connectionString)}`);
+  console.log(`   Nguồn: ${usingDirectUrl ? 'DIRECT_URL' : 'DATABASE_URL'}`);
   await client.connect();
 
   const { rows } = await client.query('select version(), current_database() as db, current_user as usr');

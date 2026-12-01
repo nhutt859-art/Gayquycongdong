@@ -13,8 +13,21 @@ import bcrypt from 'bcryptjs';
 import { Client } from 'pg';
 import { applyTrustEvent, recomputeUserTrustScore } from '../src/services/trust.js';
 import { closePool } from '../src/db.js';
+import { databaseHost, isLocalDatabase } from './lib/db-target.js';
 
 const BASE = process.env.API_URL || 'http://localhost:4000/api';
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+const apiIsLocal = LOCAL_HOSTS.has(databaseHost(BASE) || '');
+const allowRemoteDb = ['1', 'true', 'yes'].includes(String(process.env.SMOKE_ALLOW_REMOTE_DB || '').toLowerCase());
+if (apiIsLocal && process.env.DATABASE_URL && !isLocalDatabase(process.env.DATABASE_URL) && !allowRemoteDb) {
+  console.error('\n❌ Smoke test từ chối chạy: API local nhưng DATABASE_URL trỏ database remote.');
+  console.error(`   API: ${BASE}`);
+  console.error(`   DATABASE_URL host: ${databaseHost(process.env.DATABASE_URL) || '(không đọc được)'}`);
+  console.error('   Script tạo/xoá tài khoản trực tiếp trong DB, chạy nhầm sẽ làm bẩn dữ liệu thật.');
+  console.error('   Trỏ DATABASE_URL về cùng database local, hoặc đặt SMOKE_ALLOW_REMOTE_DB=true nếu thật sự muốn.\n');
+  process.exit(1);
+}
 const BACKER_EMAILS = process.env.SMOKE_BACKER_EMAIL
   ? [process.env.SMOKE_BACKER_EMAIL]
   : ['minhanh.nguyen@gayquy.vn', 'backer@demo.vn'];
