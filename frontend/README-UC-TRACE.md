@@ -56,7 +56,7 @@ Mật khẩu chung cho tài khoản thử nghiệm: `12345678`. Chi tiết cấu
 | UC28 Quản lý danh mục | `/admin/danh-muc` | `GET/POST/PATCH/DELETE /admin/categories` | categories |
 | UC29 Quản lý người dùng | `/admin/nguoi-dung` (khóa/mở) | `PATCH /admin/users/:id/status` | users.status |
 | UC30 Thống kê tổng quan | `/admin` | `GET /admin/stats` | aggregate từ projects, pledges, users |
-| UC31 Xem điểm tín nhiệm | `/ca-nhan` (khối Tin cậy); mobile `Profile` | `GET /me/trust` | trust_events, users.trust_score |
+| UC31 Xem điểm tín nhiệm | `/ca-nhan` (khối Tin cậy) | `GET /me/trust` | trust_events, users.trust_score |
 | UC32 Quản lý điểm tín nhiệm | `/admin/nguoi-dung` (lịch sử, điều chỉnh); `/admin/gian-lan` (xử lý báo cáo) | `GET/POST /admin/users/:id/trust`, `PATCH /admin/reports/:id` | trust_events, reports, users.trust_score |
 
 ## Ghi chú
