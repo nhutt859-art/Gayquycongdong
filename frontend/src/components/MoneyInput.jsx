@@ -17,6 +17,7 @@ function groupDigits(digits) {
 export default function MoneyInput({
   value = '',
   onChange,
+  onFocus,
   className = 'input',
   placeholder = '0',
   disabled = false,
@@ -59,6 +60,13 @@ export default function MoneyInput({
     if (nextDigits !== digits) onChange?.(nextDigits);
   };
 
+  // Chọn sẵn toàn bộ số khi focus để gõ số mới là thay thế, không cộng dồn
+  // vào giá trị mặc định (VD: ô đang có 200.000 rồi gõ 2.000.000).
+  const handleFocus = (event) => {
+    event.target.select();
+    onFocus?.(event);
+  };
+
   return (
     <input
       {...rest}
@@ -70,6 +78,7 @@ export default function MoneyInput({
       placeholder={placeholder}
       value={text}
       disabled={disabled}
+      onFocus={handleFocus}
       onChange={handleChange}
     />
   );
