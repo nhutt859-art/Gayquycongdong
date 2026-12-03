@@ -22,7 +22,8 @@ export default function Checkout() {
   const [project, setProject] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [amount, setAmount] = useState(200000);
+  const [amountDraft, setAmountDraft] = useState(null);
+  const [amountPresetKey, setAmountPresetKey] = useState('');
   const [anonymous, setAnonymous] = useState(false);
   const [step, setStep] = useState(1);
   const [accepted, setAccepted] = useState(false);
@@ -53,9 +54,15 @@ export default function Checkout() {
     return project.rewards.find((r) => r.id === rewardId) || null;
   }, [project, sp]);
 
-  useEffect(() => {
-    if (preset) setAmount(Number(preset.min_amount));
-  }, [preset]);
+  // Tiền mặc định lấy theo gói tri ân ngay khi render; không dùng useEffect
+  // để tránh ghi đè số người dùng vừa nhập khi project được tải lại.
+  const presetKey = preset?.id || '';
+  if (amountPresetKey !== presetKey) {
+    setAmountPresetKey(presetKey);
+    setAmountDraft(null);
+  }
+  const amount = amountDraft ?? (preset ? String(preset.min_amount) : '200000');
+  const setAmount = (value) => setAmountDraft(value == null ? null : String(value));
 
   const minAmount = preset ? Number(preset.min_amount) : MIN_AMOUNT;
   const amountNumber = Number(amount) || 0;
